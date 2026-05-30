@@ -26,6 +26,16 @@ const databaseConfig = process.env.DATABASE_URL
       user: process.env.PGUSER || process.env.DB_USER,
       password: process.env.PGPASSWORD || process.env.DB_PASSWORD,
     };
+const igdbBaseUrl = process.env.IGDB_BASE_URL || 'https://api.igdb.com/v4';
+const twitchTokenUrl = 'https://id.twitch.tv/oauth2/token';
+const igdbClientId = process.env.TWITCH_CLIENT_ID || process.env.IGDB_CLIENT_ID;
+const igdbClientSecret = process.env.TWITCH_CLIENT_SECRET || process.env.IGDB_SECRET_TOKEN;
+const staticIgdbAccessToken = process.env.IGDB_BEARER_ACCESS_TOKEN || process.env.IGBD_BEARER_ACCESS_TOKEN;
+const igdbTokenRefreshBufferMs = 60 * 1000;
+const igdbSearchResultLimit = 8;
+
+let igdbAccessToken = staticIgdbAccessToken || null;
+let igdbTokenExpiresAt = staticIgdbAccessToken ? Number.POSITIVE_INFINITY : 0;
 
 // Middleware
 app.use(cors());
@@ -139,6 +149,127 @@ const authenticateToken = (req, res, next) => {
       message: 'Invalid or expired token.',
     });
   }
+};
+
+const escapeIgdbSearchQuery = (query = '') =>
+  query
+    .trim()
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"');
+
+const getIgdbCoverUrl = (cover) => {
+  if (!cover) {
+    return null;
+  }
+
+  if (cover.image_id) {
+    return `https://images.igdb.com/igdb/image/upload/t_cover_big_2x/${cover.image_id}.jpg`;
+  }
+
+  if (typeof cover.url === 'string' && cover.url.trim()) {
+    return cover.url.startsWith('//') ? `https:${cover.url}` : cover.url;
+  }
+
+  return null;
+};
+
+const normalizeIgdbGame = (game) => ({
+  igdbGameId: game.id,
+  title: game.name || 'Untitled game',
+  summary: game.summary || 'No summary available yet.',
+  releaseYear: game.first_release_date
+    ? new Date(game.first_release_date * 1000).getUTCFullYear()
+    : null,
+  platforms: Array.isArray(game.platforms)
+    ? game.platforms
+        .map((platform) => platform?.name)
+        .filter(Boolean)
+    : [],
+  genres: Array.isArray(game.genres)
+    ? game.genres
+        .map((genre) => genre?.name)
+        .filter(Boolean)
+    : [],
+  coverUrl: getIgdbCoverUrl(game.cover),
+});
+
+const fetchNewIgdbAccessToken = async () => {
+  if (!igdbClientId || !igdbClientSecret) {
+    throw new Error('IGDB credentials are missing.');
+  }
+
+  const tokenResponse = await fetch(twitchTokenUrl, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: new URLSearchParams({
+      client_id: igdbClientId,
+      client_secret: igdbClientSecret,
+      grant_type: 'client_credentials',
+    }),
+  });
+
+  const tokenData = await tokenResponse.json();
+
+  if (!tokenResponse.ok) {
+    throw new Error(tokenData.message || 'Unable to authenticate with Twitch for IGDB access.');
+  }
+
+  igdbAccessToken = tokenData.access_token;
+  igdbTokenExpiresAt = Date.now() + ((tokenData.expires_in || 0) * 1000);
+
+  return igdbAccessToken;
+};
+
+const getIgdbAccessToken = async ({ forceRefresh = false } = {}) => {
+  const hasFreshToken =
+    igdbAccessToken &&
+    igdbTokenExpiresAt !== Number.POSITIVE_INFINITY &&
+    Date.now() < igdbTokenExpiresAt - igdbTokenRefreshBufferMs;
+
+  if (!forceRefresh && (hasFreshToken || igdbTokenExpiresAt === Number.POSITIVE_INFINITY)) {
+    return igdbAccessToken;
+  }
+
+  if (!forceRefresh && igdbAccessToken && !igdbClientId && !igdbClientSecret) {
+    return igdbAccessToken;
+  }
+
+  return fetchNewIgdbAccessToken();
+};
+
+const performIgdbGamesSearch = async (query, { retryOnUnauthorized = true } = {}) => {
+  const accessToken = await getIgdbAccessToken();
+  const requestBody = [
+    `search "${escapeIgdbSearchQuery(query)}";`,
+    'fields name,summary,first_release_date,platforms.name,genres.name,cover.url,cover.image_id;',
+    'where version_parent = null;',
+    `limit ${igdbSearchResultLimit};`,
+  ].join(' ');
+
+  const response = await fetch(`${igdbBaseUrl}/games`, {
+    method: 'POST',
+    headers: {
+      Accept: 'application/json',
+      'Client-ID': igdbClientId,
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: requestBody,
+  });
+
+  if (response.status === 401 && retryOnUnauthorized && igdbClientId && igdbClientSecret) {
+    await getIgdbAccessToken({ forceRefresh: true });
+    return performIgdbGamesSearch(query, { retryOnUnauthorized: false });
+  }
+
+  const responseText = await response.text();
+
+  if (!response.ok) {
+    throw new Error(responseText || 'Unable to fetch games from IGDB.');
+  }
+
+  return responseText ? JSON.parse(responseText) : [];
 };
 
 // Health Check Route
@@ -416,6 +547,40 @@ app.get('/api/dashboard/stats', authenticateToken, async (req, res) => {
 
     return res.status(500).json({
       message: 'Something went wrong while loading dashboard statistics.',
+    });
+  }
+});
+
+app.get('/api/games/search', async (req, res) => {
+  const searchQuery = req.query.query?.trim() || '';
+
+  if (!searchQuery) {
+    return res.status(200).json({
+      results: [],
+    });
+  }
+
+  if (!igdbClientId || (!igdbClientSecret && !igdbAccessToken)) {
+    return res.status(500).json({
+      message: 'IGDB search is not configured on the server.',
+    });
+  }
+
+  try {
+    const games = await performIgdbGamesSearch(searchQuery);
+
+    return res.status(200).json({
+      results: games.map(normalizeIgdbGame),
+    });
+  } catch (error) {
+    console.error('IGDB search error:', error.message);
+
+    const isRateLimitError = error.message.includes('Too Many Requests');
+
+    return res.status(isRateLimitError ? 429 : 500).json({
+      message: isRateLimitError
+        ? 'Search is temporarily busy. Please wait a moment and try again.'
+        : 'Unable to search for games right now.',
     });
   }
 });
