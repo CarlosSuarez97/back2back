@@ -1,17 +1,24 @@
+import { useState } from 'react';
 import DarkModeRoundedIcon from '@mui/icons-material/DarkModeRounded';
 import LightModeRoundedIcon from '@mui/icons-material/LightModeRounded';
 import ArrowForwardRoundedIcon from '@mui/icons-material/ArrowForwardRounded';
-import SportsEsportsRoundedIcon from '@mui/icons-material/SportsEsportsRounded';
 import {
+  Alert,
   Box,
   Button,
-  Chip,
   Container,
   Divider,
   Paper,
+  Snackbar,
   Stack,
   Typography,
+  useMediaQuery,
+  useTheme,
 } from '@mui/material';
+import LoginForm from '../components/LoginForm';
+import SignUpForm from '../components/SignUpForm';
+
+const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
 
 const actionCards = [
   {
@@ -47,6 +54,121 @@ const panelBorder = (theme) => ({
 });
 
 const LandingPage = ({ mode, onToggleMode }) => {
+  const theme = useTheme();
+  const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
+  const [openModal, setOpenModal] = useState(null);
+  const [toastState, setToastState] = useState({
+    open: false,
+    message: '',
+    severity: 'success',
+  });
+
+  const handleOpenModal = (modalName) => {
+    setOpenModal(modalName);
+  };
+
+  const handleCloseModal = () => {
+    setOpenModal(null);
+  };
+
+  const showToast = (message, severity) => {
+    setToastState({
+      open: true,
+      message,
+      severity,
+    });
+  };
+
+  const handleCloseToast = (_, reason) => {
+    if (reason === 'clickaway') {
+      return;
+    }
+
+    setToastState((currentToast) => ({
+      ...currentToast,
+      open: false,
+    }));
+  };
+
+  const handleLoginSubmit = async (formValues) => {
+    try {
+      const response = await fetch(`${apiBaseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(formValues),
+      });
+
+      const responseData = await response.json();
+
+      if (!response.ok) {
+        if (response.status === 404) {
+          showToast('This user does not exist', 'error');
+          return false;
+        }
+
+        if (response.status === 401) {
+          showToast('One of the fields is incorrect', 'error');
+          return false;
+        }
+
+        showToast(responseData.message || 'Unable to log in right now', 'error');
+        return false;
+      }
+
+      localStorage.setItem('back2back-token', responseData.token);
+      localStorage.setItem('back2back-user', JSON.stringify(responseData.user));
+      showToast('Logged in successfully', 'success');
+      return true;
+    } catch (error) {
+      showToast('Unable to log in right now', 'error');
+      return false;
+    }
+  };
+
+  const handleSignupSubmit = async (formValues) => {
+    if (formValues.password !== formValues.confirmPassword) {
+      showToast('Passwords do not match', 'error');
+      return false;
+    }
+
+    try {
+      const response = await fetch(`${apiBaseUrl}/api/auth/signup`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(formValues),
+      });
+
+      const responseData = await response.json();
+
+      if (!response.ok) {
+        if (response.status === 409) {
+          showToast('This email is already in use', 'error');
+          return false;
+        }
+
+        if (responseData.message === 'Passwords do not match.') {
+          showToast('Passwords do not match', 'error');
+          return false;
+        }
+
+        showToast(responseData.message || 'Unable to create your account right now', 'error');
+        return false;
+      }
+
+      localStorage.setItem('back2back-token', responseData.token);
+      localStorage.setItem('back2back-user', JSON.stringify(responseData.user));
+      showToast('User created successfully', 'success');
+      return true;
+    } catch (error) {
+      showToast('Unable to create your account right now', 'error');
+      return false;
+    }
+  };
+
   return (
     <Box sx={landingBackground}>
       <Container
@@ -62,7 +184,6 @@ const LandingPage = ({ mode, onToggleMode }) => {
             justifyContent="space-between"
             spacing={2}
           >
-
             <Button
               onClick={onToggleMode}
               variant="text"
@@ -169,6 +290,7 @@ const LandingPage = ({ mode, onToggleMode }) => {
                         color={index === 0 ? 'secondary' : 'primary'}
                         endIcon={<ArrowForwardRoundedIcon />}
                         fullWidth
+                        onClick={() => handleOpenModal(index === 0 ? 'login' : 'signup')}
                       >
                         {action.title}
                       </Button>
@@ -187,6 +309,35 @@ const LandingPage = ({ mode, onToggleMode }) => {
           </Paper>
         </Stack>
       </Container>
+
+      <LoginForm
+        open={openModal === 'login'}
+        onClose={handleCloseModal}
+        onSubmit={handleLoginSubmit}
+      />
+      <SignUpForm
+        open={openModal === 'signup'}
+        onClose={handleCloseModal}
+        onSubmit={handleSignupSubmit}
+      />
+      <Snackbar
+        open={toastState.open}
+        autoHideDuration={3500}
+        onClose={handleCloseToast}
+        anchorOrigin={{
+          vertical: 'top',
+          horizontal: isMobile ? 'center' : 'right',
+        }}
+      >
+        <Alert
+          onClose={handleCloseToast}
+          severity={toastState.severity}
+          variant="filled"
+          sx={{ width: '100%' }}
+        >
+          {toastState.message}
+        </Alert>
+      </Snackbar>
     </Box>
   );
 };
