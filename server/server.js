@@ -112,6 +112,35 @@ const validateLoginInput = ({ email, password }) => {
   return null;
 };
 
+const authenticateToken = (req, res, next) => {
+  const authHeader = req.headers.authorization;
+  const token = authHeader?.startsWith('Bearer ')
+    ? authHeader.split(' ')[1]
+    : null;
+
+  if (!token) {
+    return res.status(401).json({
+      message: 'Access token required.',
+    });
+  }
+
+  if (!process.env.JWT_SECRET) {
+    return res.status(500).json({
+      message: 'Server configuration is incomplete.',
+    });
+  }
+
+  try {
+    const decodedUser = jwt.verify(token, process.env.JWT_SECRET);
+    req.user = decodedUser;
+    next();
+  } catch (error) {
+    return res.status(403).json({
+      message: 'Invalid or expired token.',
+    });
+  }
+};
+
 // Health Check Route
 app.get('/api/health', (req, res) => {
   res.json({
@@ -288,6 +317,105 @@ app.post('/api/auth/login', async (req, res) => {
 
     return res.status(500).json({
       message: 'Something went wrong while logging in.',
+    });
+  }
+});
+
+app.get('/api/dashboard/stats', authenticateToken, async (req, res) => {
+  try {
+    const statsResult = await pool.query(
+      `
+        WITH user_library AS (
+          SELECT library_id
+          FROM game_library
+          WHERE user_id = $1
+        ),
+        library_games AS (
+          SELECT
+            lg.id,
+            lg.status,
+            g.game_name,
+            g.game_platforms,
+            g.game_genre
+          FROM library_game lg
+          INNER JOIN user_library ul
+            ON ul.library_id = lg.library_id
+          INNER JOIN game g
+            ON g.game_id = lg.game_id
+        ),
+        platform_counts AS (
+          SELECT
+            platform_name,
+            COUNT(*)::INTEGER AS usage_count
+          FROM library_games lg
+          CROSS JOIN LATERAL unnest(lg.game_platforms) AS platform_name
+          GROUP BY platform_name
+          ORDER BY usage_count DESC, platform_name ASC
+          LIMIT 1
+        ),
+        genre_counts AS (
+          SELECT
+            genre_name,
+            COUNT(*)::INTEGER AS usage_count
+          FROM library_games lg
+          CROSS JOIN LATERAL unnest(lg.game_genre) AS genre_name
+          GROUP BY genre_name
+          ORDER BY usage_count DESC, genre_name ASC
+          LIMIT 1
+        ),
+        recent_games AS (
+          SELECT COALESCE(
+            json_agg(
+              json_build_object(
+                'libraryGameId', recent_game.id,
+                'gameName', recent_game.game_name,
+                'status', recent_game.status
+              )
+              ORDER BY recent_game.id DESC
+            ),
+            '[]'::json
+          ) AS recent_games
+          FROM (
+            SELECT
+              id,
+              game_name,
+              status
+            FROM library_games
+            ORDER BY id DESC
+            LIMIT 5
+          ) AS recent_game
+        )
+        SELECT
+          COUNT(lg.id)::INTEGER AS total_games,
+          COUNT(*) FILTER (WHERE lg.status = 'Finished')::INTEGER AS finished_games,
+          COUNT(*) FILTER (WHERE lg.status = 'Currently Playing')::INTEGER AS currently_playing,
+          COUNT(*) FILTER (WHERE lg.status = 'Not Yet Started')::INTEGER AS not_started_yet,
+          (SELECT platform_name FROM platform_counts) AS most_used_platform,
+          (SELECT genre_name FROM genre_counts) AS most_preferred_genre,
+          (SELECT recent_games FROM recent_games) AS recent_games
+        FROM user_library ul
+        LEFT JOIN library_games lg
+          ON TRUE
+      `,
+      [req.user.userId],
+    );
+
+    const stats = statsResult.rows[0];
+
+    return res.status(200).json({
+      totalGames: stats?.total_games ?? 0,
+      finishedGames: stats?.finished_games ?? 0,
+      currentlyPlaying: stats?.currently_playing ?? 0,
+      notStartedYet: stats?.not_started_yet ?? 0,
+      mostUsedPlatform: stats?.most_used_platform ?? null,
+      mostPreferredGenre: stats?.most_preferred_genre ?? null,
+      recentGames: stats?.recent_games ?? [],
+    });
+  } catch (error) {
+    console.error('Dashboard stats error:', error.message);
+
+    return res.status(500).json({
+      message: 'Something went wrong while loading dashboard statistics.',
     });
   }
 });

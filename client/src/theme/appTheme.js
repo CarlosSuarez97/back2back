@@ -20,7 +20,7 @@ export const getAppTheme = (mode) =>
       },
     },
     shape: {
-      borderRadius: 24,
+      borderRadius: 4,
     },
     typography: {
       fontFamily: '"Trebuchet MS", "Segoe UI", sans-serif',
@@ -30,8 +30,21 @@ export const getAppTheme = (mode) =>
         lineHeight: 0.95,
       },
       h2: {
-        fontSize: 'clamp(1.5rem, 4vw, 2.4rem)',
+        fontSize: 'clamp(1.5rem, 4vw, 2.2rem)',
         fontWeight: 700,
+        lineHeight: 1.12,
+      },
+      h3: {
+        lineHeight: 1.12,
+      },
+      h4: {
+        lineHeight: 1.14,
+      },
+      h5: {
+        lineHeight: 1.18,
+      },
+      h6: {
+        lineHeight: 1.22,
       },
       body1: {
         fontSize: '1rem',
@@ -57,6 +70,14 @@ export const getAppTheme = (mode) =>
           root: {
             backgroundImage: 'none',
             backdropFilter: 'blur(12px)',
+            borderRadius: 24,
+          },
+        },
+      },
+      MuiTypography: {
+        styleOverrides: {
+          root: {
+            overflowWrap: 'anywhere',
           },
         },
       },

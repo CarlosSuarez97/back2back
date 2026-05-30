@@ -53,7 +53,7 @@ const panelBorder = (theme) => ({
       : '0 24px 72px rgba(5, 0, 20, 0.45)',
 });
 
-const LandingPage = ({ mode, onToggleMode }) => {
+const LandingPage = ({ mode, onToggleMode, onAuthenticated }) => {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
   const [openModal, setOpenModal] = useState(null);
@@ -120,6 +120,8 @@ const LandingPage = ({ mode, onToggleMode }) => {
       localStorage.setItem('back2back-token', responseData.token);
       localStorage.setItem('back2back-user', JSON.stringify(responseData.user));
       showToast('Logged in successfully', 'success');
+      handleCloseModal();
+      onAuthenticated?.(responseData.user);
       return true;
     } catch (error) {
       showToast('Unable to log in right now', 'error');
@@ -162,6 +164,8 @@ const LandingPage = ({ mode, onToggleMode }) => {
       localStorage.setItem('back2back-token', responseData.token);
       localStorage.setItem('back2back-user', JSON.stringify(responseData.user));
       showToast('User created successfully', 'success');
+      handleCloseModal();
+      onAuthenticated?.(responseData.user);
       return true;
     } catch (error) {
       showToast('Unable to create your account right now', 'error');
