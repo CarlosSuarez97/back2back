@@ -66,6 +66,9 @@ const SearchPage = () => {
   const [isSearching, setIsSearching] = useState(false);
   const [searchError, setSearchError] = useState('');
   const [isPreviewModalOpen, setIsPreviewModalOpen] = useState(false);
+  const [isAddingToBacklog, setIsAddingToBacklog] = useState(false);
+  const [addToBacklogError, setAddToBacklogError] = useState('');
+  const [addToBacklogMessage, setAddToBacklogMessage] = useState('');
 
   useEffect(() => {
     const trimmedQuery = searchQuery.trim();
@@ -147,6 +150,11 @@ const SearchPage = () => {
     }
   }, [isMobile]);
 
+  useEffect(() => {
+    setAddToBacklogError('');
+    setAddToBacklogMessage('');
+  }, [selectedGameId]);
+
   const selectedGame =
     searchResults.find((game) => game.igdbGameId === selectedGameId) || null;
 
@@ -164,6 +172,53 @@ const SearchPage = () => {
 
   const handleClosePreviewModal = () => {
     setIsPreviewModalOpen(false);
+  };
+
+  const handleAddToBacklog = async () => {
+    if (!selectedGame) {
+      return;
+    }
+
+    const token = window.localStorage.getItem('back2back-token');
+
+    if (!token) {
+      setAddToBacklogError('Please log in again to add games to your library.');
+      setAddToBacklogMessage('');
+      return;
+    }
+
+    try {
+      setIsAddingToBacklog(true);
+      setAddToBacklogError('');
+      setAddToBacklogMessage('');
+
+      const response = await fetch(`${apiBaseUrl}/api/backlog`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          title: selectedGame.title,
+          summary: selectedGame.summary,
+          releaseYear: selectedGame.releaseYear,
+          platforms: selectedGame.platforms,
+          genres: selectedGame.genres,
+        }),
+      });
+
+      const responseData = await response.json();
+
+      if (!response.ok) {
+        throw new Error(responseData.message || 'Unable to add this game to your library.');
+      }
+
+      setAddToBacklogMessage(responseData.message || 'Game added to your library.');
+    } catch (error) {
+      setAddToBacklogError(error.message || 'Unable to add this game to your library.');
+    } finally {
+      setIsAddingToBacklog(false);
+    }
   };
 
   return (
@@ -546,9 +601,17 @@ const SearchPage = () => {
                           color="secondary"
                           startIcon={<AddRoundedIcon />}
                           sx={{ alignSelf: { xs: 'stretch', sm: 'flex-start' } }}
+                          onClick={handleAddToBacklog}
+                          disabled={isAddingToBacklog}
                         >
-                          Add to backlog
+                          {isAddingToBacklog ? 'Adding...' : 'Add to backlog'}
                         </Button>
+                        {addToBacklogMessage ? (
+                          <Typography color="success.main">{addToBacklogMessage}</Typography>
+                        ) : null}
+                        {addToBacklogError ? (
+                          <Typography color="error.light">{addToBacklogError}</Typography>
+                        ) : null}
                       </Stack>
                     ) : (
                       <Stack justifyContent="center" sx={{ flex: 1, minHeight: 260 }}>
@@ -569,6 +632,10 @@ const SearchPage = () => {
         game={selectedGame}
         open={isMobile && isPreviewModalOpen && Boolean(selectedGame)}
         onClose={handleClosePreviewModal}
+        onAddToBacklog={handleAddToBacklog}
+        isAddingToBacklog={isAddingToBacklog}
+        addToBacklogError={addToBacklogError}
+        addToBacklogMessage={addToBacklogMessage}
       />
     </Box>
   );

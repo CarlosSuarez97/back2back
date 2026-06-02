@@ -33,6 +33,11 @@ const igdbClientSecret = process.env.TWITCH_CLIENT_SECRET || process.env.IGDB_SE
 const staticIgdbAccessToken = process.env.IGDB_BEARER_ACCESS_TOKEN || process.env.IGBD_BEARER_ACCESS_TOKEN;
 const igdbTokenRefreshBufferMs = 60 * 1000;
 const igdbSearchResultLimit = 8;
+const allowedBacklogStatuses = [
+  'Not Yet Started',
+  'Currently Playing',
+  'Finished',
+];
 
 let igdbAccessToken = staticIgdbAccessToken || null;
 let igdbTokenExpiresAt = staticIgdbAccessToken ? Number.POSITIVE_INFINITY : 0;
@@ -191,6 +196,103 @@ const normalizeIgdbGame = (game) => ({
         .filter(Boolean)
     : [],
   coverUrl: getIgdbCoverUrl(game.cover),
+});
+
+const normalizeGameList = (items) => {
+  if (!Array.isArray(items)) {
+    return [];
+  }
+
+  return [...new Set(
+    items
+      .map((item) => (typeof item === 'string' ? item.trim() : ''))
+      .filter(Boolean),
+  )];
+};
+
+const getReleaseDateFromYear = (releaseYear) => {
+  if (releaseYear === null || releaseYear === undefined || releaseYear === '') {
+    return null;
+  }
+
+  const parsedYear = Number.parseInt(releaseYear, 10);
+
+  if (!Number.isInteger(parsedYear) || parsedYear < 1950 || parsedYear > 3000) {
+    return null;
+  }
+
+  return `${parsedYear}-01-01`;
+};
+
+const validateBacklogGameInput = ({
+  title,
+  status = 'Not Yet Started',
+  platforms,
+  genres,
+  releaseYear,
+}) => {
+  if (!title?.trim()) {
+    return 'Game title is required.';
+  }
+
+  if (!allowedBacklogStatuses.includes(status)) {
+    return 'Game status is invalid.';
+  }
+
+  if (releaseYear !== null && releaseYear !== undefined && releaseYear !== '') {
+    const normalizedReleaseDate = getReleaseDateFromYear(releaseYear);
+
+    if (!normalizedReleaseDate) {
+      return 'Release year must be a valid year.';
+    }
+  }
+
+  if (platforms !== undefined && !Array.isArray(platforms)) {
+    return 'Platforms must be provided as a list.';
+  }
+
+  if (genres !== undefined && !Array.isArray(genres)) {
+    return 'Genres must be provided as a list.';
+  }
+
+  return null;
+};
+
+const getOrCreateUserLibrary = async (client, userId) => {
+  const existingLibraryResult = await client.query(
+    `
+      SELECT library_id
+      FROM game_library
+      WHERE user_id = $1
+    `,
+    [userId],
+  );
+
+  if (existingLibraryResult.rows[0]?.library_id) {
+    return existingLibraryResult.rows[0].library_id;
+  }
+
+  const createdLibraryResult = await client.query(
+    `
+      INSERT INTO game_library (user_id)
+      VALUES ($1)
+      RETURNING library_id
+    `,
+    [userId],
+  );
+
+  return createdLibraryResult.rows[0].library_id;
+};
+
+const buildLibraryGameResponse = (game) => ({
+  libraryGameId: game.library_game_id,
+  gameId: game.game_id,
+  title: game.game_name,
+  status: game.status,
+  summary: game.game_summary || 'No summary available yet.',
+  releaseYear: game.release_year ?? null,
+  platforms: Array.isArray(game.game_platforms) ? game.game_platforms : [],
+  genres: Array.isArray(game.game_genre) ? game.game_genre : [],
 });
 
 const fetchNewIgdbAccessToken = async () => {
@@ -449,6 +551,184 @@ app.post('/api/auth/login', async (req, res) => {
     return res.status(500).json({
       message: 'Something went wrong while logging in.',
     });
+  }
+});
+
+app.get('/api/backlog', authenticateToken, async (req, res) => {
+  try {
+    const backlogResult = await pool.query(
+      `
+        SELECT
+          lg.id AS library_game_id,
+          lg.game_id,
+          lg.status,
+          g.game_name,
+          g.game_platforms,
+          g.game_genre,
+          g.game_summary,
+          EXTRACT(YEAR FROM g.game_initial_release_date)::INTEGER AS release_year
+        FROM game_library gl
+        LEFT JOIN library_game lg
+          ON lg.library_id = gl.library_id
+        LEFT JOIN game g
+          ON g.game_id = lg.game_id
+        WHERE gl.user_id = $1
+          AND lg.id IS NOT NULL
+        ORDER BY g.game_name ASC, lg.id ASC
+      `,
+      [req.user.userId],
+    );
+
+    return res.status(200).json({
+      games: backlogResult.rows.map(buildLibraryGameResponse),
+    });
+  } catch (error) {
+    console.error('Backlog fetch error:', error.message);
+
+    return res.status(500).json({
+      message: 'Something went wrong while loading the game library.',
+    });
+  }
+});
+
+app.post('/api/backlog', authenticateToken, async (req, res) => {
+  const {
+    title,
+    summary = '',
+    releaseYear = null,
+    platforms = [],
+    genres = [],
+    status = 'Not Yet Started',
+  } = req.body;
+
+  const validationError = validateBacklogGameInput({
+    title,
+    status,
+    platforms,
+    genres,
+    releaseYear,
+  });
+
+  if (validationError) {
+    return res.status(400).json({
+      message: validationError,
+    });
+  }
+
+  const normalizedPlatforms = normalizeGameList(platforms);
+  const normalizedGenres = normalizeGameList(genres);
+  const normalizedReleaseDate = getReleaseDateFromYear(releaseYear);
+  const normalizedSummary = typeof summary === 'string' && summary.trim()
+    ? summary.trim()
+    : null;
+  let client;
+
+  try {
+    client = await pool.connect();
+    await client.query('BEGIN');
+
+    const libraryId = await getOrCreateUserLibrary(client, req.user.userId);
+    const existingGameResult = await client.query(
+      `
+        SELECT game_id
+        FROM game
+        WHERE game_name = $1
+          AND game_platforms = $2::text[]
+          AND game_genre = $3::text[]
+          AND game_initial_release_date IS NOT DISTINCT FROM $4::date
+          AND game_summary IS NOT DISTINCT FROM $5
+        LIMIT 1
+      `,
+      [
+        title.trim(),
+        normalizedPlatforms,
+        normalizedGenres,
+        normalizedReleaseDate,
+        normalizedSummary,
+      ],
+    );
+
+    const gameId = existingGameResult.rows[0]?.game_id
+      || (
+        await client.query(
+          `
+            INSERT INTO game (
+              game_name,
+              game_platforms,
+              game_initial_release_date,
+              game_genre,
+              game_summary
+            )
+            VALUES ($1, $2::text[], $3::date, $4::text[], $5)
+            RETURNING game_id
+          `,
+          [
+            title.trim(),
+            normalizedPlatforms,
+            normalizedReleaseDate,
+            normalizedGenres,
+            normalizedSummary,
+          ],
+        )
+      ).rows[0].game_id;
+
+    const createdLibraryGameResult = await client.query(
+      `
+        INSERT INTO library_game (library_id, game_id, status)
+        VALUES ($1, $2, $3)
+        ON CONFLICT (library_id, game_id) DO NOTHING
+        RETURNING id
+      `,
+      [libraryId, gameId, status],
+    );
+
+    if (createdLibraryGameResult.rows.length === 0) {
+      await client.query('ROLLBACK');
+
+      return res.status(409).json({
+        message: 'This game is already in your library.',
+      });
+    }
+
+    const savedGameResult = await client.query(
+      `
+        SELECT
+          lg.id AS library_game_id,
+          lg.game_id,
+          lg.status,
+          g.game_name,
+          g.game_platforms,
+          g.game_genre,
+          g.game_summary,
+          EXTRACT(YEAR FROM g.game_initial_release_date)::INTEGER AS release_year
+        FROM library_game lg
+        INNER JOIN game g
+          ON g.game_id = lg.game_id
+        WHERE lg.id = $1
+      `,
+      [createdLibraryGameResult.rows[0].id],
+    );
+
+    await client.query('COMMIT');
+
+    return res.status(201).json({
+      message: 'Game added to your library.',
+      game: buildLibraryGameResponse(savedGameResult.rows[0]),
+    });
+  } catch (error) {
+    if (client) {
+      await client.query('ROLLBACK');
+    }
+
+    console.error('Backlog create error:', error.message);
+
+    return res.status(500).json({
+      message: 'Something went wrong while adding the game to the library.',
+    });
+  } finally {
+    if (client) {
+      client.release();
+    }
   }
 });
 

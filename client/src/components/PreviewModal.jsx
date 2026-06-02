@@ -12,7 +12,15 @@ import {
 
 const formatList = (items = []) => (items.length > 0 ? items.join(', ') : 'Not available yet');
 
-const PreviewModal = ({ game, open, onClose }) => {
+const PreviewModal = ({
+  game,
+  open,
+  onClose,
+  onAddToBacklog,
+  isAddingToBacklog,
+  addToBacklogError,
+  addToBacklogMessage,
+}) => {
   return (
     <Dialog
       fullScreen
@@ -132,8 +140,22 @@ const PreviewModal = ({ game, open, onClose }) => {
                 </Box>
               </Stack>
 
-              <Button variant="contained" color="secondary" startIcon={<AddRoundedIcon />}>
-                Add to backlog
+              {addToBacklogMessage ? (
+                <Typography color="success.main">{addToBacklogMessage}</Typography>
+              ) : null}
+
+              {addToBacklogError ? (
+                <Typography color="error.light">{addToBacklogError}</Typography>
+              ) : null}
+
+              <Button
+                variant="contained"
+                color="secondary"
+                startIcon={<AddRoundedIcon />}
+                onClick={onAddToBacklog}
+                disabled={isAddingToBacklog}
+              >
+                {isAddingToBacklog ? 'Adding...' : 'Add to backlog'}
               </Button>
             </>
           ) : (
