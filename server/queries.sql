@@ -41,6 +41,8 @@ CREATE TABLE game (
     game_genre TEXT[] NOT NULL DEFAULT '{}',
     game_rating NUMERIC(5, 2),
     game_summary TEXT,
+    game_cover_url TEXT,
+    game_platform_icons JSONB NOT NULL DEFAULT '[]'::jsonb,
 
     CONSTRAINT chk_game_rating_range
         CHECK (
@@ -54,6 +56,7 @@ CREATE TABLE library_game (
     library_id INTEGER NOT NULL,
     game_id INTEGER NOT NULL,
     status game_status NOT NULL DEFAULT 'Not Yet Started',
+    selected_platform TEXT,
 
     CONSTRAINT fk_library_game_library
         FOREIGN KEY (library_id)

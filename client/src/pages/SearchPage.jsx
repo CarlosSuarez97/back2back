@@ -1,12 +1,14 @@
 import AddRoundedIcon from '@mui/icons-material/AddRounded';
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
 import {
+  Alert,
   Box,
   Button,
   CircularProgress,
   Container,
   InputAdornment,
   Paper,
+  Snackbar,
   Stack,
   TextField,
   Typography,
@@ -14,6 +16,7 @@ import {
   useTheme,
 } from '@mui/material';
 import { useEffect, useState } from 'react';
+import AddToLibraryModal from '../components/AddToLibraryModal';
 import PreviewModal from '../components/PreviewModal';
 
 const pageBackground = (theme) => ({
@@ -66,9 +69,13 @@ const SearchPage = () => {
   const [isSearching, setIsSearching] = useState(false);
   const [searchError, setSearchError] = useState('');
   const [isPreviewModalOpen, setIsPreviewModalOpen] = useState(false);
-  const [isAddingToBacklog, setIsAddingToBacklog] = useState(false);
-  const [addToBacklogError, setAddToBacklogError] = useState('');
-  const [addToBacklogMessage, setAddToBacklogMessage] = useState('');
+  const [isAddToLibraryModalOpen, setIsAddToLibraryModalOpen] = useState(false);
+  const [selectedPlatform, setSelectedPlatform] = useState('');
+  const [selectedStatus, setSelectedStatus] = useState('Not Yet Started');
+  const [isAddingToLibrary, setIsAddingToLibrary] = useState(false);
+  const [addToLibraryError, setAddToLibraryError] = useState('');
+  const [toastMessage, setToastMessage] = useState('');
+  const [isToastOpen, setIsToastOpen] = useState(false);
 
   useEffect(() => {
     const trimmedQuery = searchQuery.trim();
@@ -151,8 +158,9 @@ const SearchPage = () => {
   }, [isMobile]);
 
   useEffect(() => {
-    setAddToBacklogError('');
-    setAddToBacklogMessage('');
+    setSelectedPlatform(selectedGame?.platforms?.[0] || '');
+    setSelectedStatus('Not Yet Started');
+    setAddToLibraryError('');
   }, [selectedGameId]);
 
   const selectedGame =
@@ -174,7 +182,23 @@ const SearchPage = () => {
     setIsPreviewModalOpen(false);
   };
 
-  const handleAddToBacklog = async () => {
+  const handleOpenAddToLibraryModal = () => {
+    if (!selectedGame) {
+      return;
+    }
+
+    setIsPreviewModalOpen(false);
+    setSelectedPlatform(selectedGame.platforms?.[0] || '');
+    setSelectedStatus('Not Yet Started');
+    setAddToLibraryError('');
+    setIsAddToLibraryModalOpen(true);
+  };
+
+  const handleCloseAddToLibraryModal = () => {
+    setIsAddToLibraryModalOpen(false);
+  };
+
+  const handleAddToLibrary = async () => {
     if (!selectedGame) {
       return;
     }
@@ -182,15 +206,13 @@ const SearchPage = () => {
     const token = window.localStorage.getItem('back2back-token');
 
     if (!token) {
-      setAddToBacklogError('Please log in again to add games to your library.');
-      setAddToBacklogMessage('');
+      setAddToLibraryError('Please log in again to add games to your library.');
       return;
     }
 
     try {
-      setIsAddingToBacklog(true);
-      setAddToBacklogError('');
-      setAddToBacklogMessage('');
+      setIsAddingToLibrary(true);
+      setAddToLibraryError('');
 
       const response = await fetch(`${apiBaseUrl}/api/backlog`, {
         method: 'POST',
@@ -202,8 +224,13 @@ const SearchPage = () => {
           title: selectedGame.title,
           summary: selectedGame.summary,
           releaseYear: selectedGame.releaseYear,
-          platforms: selectedGame.platforms,
+          platforms: selectedGame.platformDetails?.length > 0
+            ? selectedGame.platformDetails
+            : selectedGame.platforms,
+          selectedPlatform,
           genres: selectedGame.genres,
+          coverUrl: selectedGame.coverUrl,
+          status: selectedStatus,
         }),
       });
 
@@ -213,12 +240,22 @@ const SearchPage = () => {
         throw new Error(responseData.message || 'Unable to add this game to your library.');
       }
 
-      setAddToBacklogMessage(responseData.message || 'Game added to your library.');
+      setToastMessage(responseData.message || 'Game added to your library.');
+      setIsToastOpen(true);
+      setIsAddToLibraryModalOpen(false);
     } catch (error) {
-      setAddToBacklogError(error.message || 'Unable to add this game to your library.');
+      setAddToLibraryError(error.message || 'Unable to add this game to your library.');
     } finally {
-      setIsAddingToBacklog(false);
+      setIsAddingToLibrary(false);
     }
+  };
+
+  const handleCloseToast = (_, reason) => {
+    if (reason === 'clickaway') {
+      return;
+    }
+
+    setIsToastOpen(false);
   };
 
   return (
@@ -601,17 +638,10 @@ const SearchPage = () => {
                           color="secondary"
                           startIcon={<AddRoundedIcon />}
                           sx={{ alignSelf: { xs: 'stretch', sm: 'flex-start' } }}
-                          onClick={handleAddToBacklog}
-                          disabled={isAddingToBacklog}
+                          onClick={handleOpenAddToLibraryModal}
                         >
-                          {isAddingToBacklog ? 'Adding...' : 'Add to backlog'}
+                          Add to library
                         </Button>
-                        {addToBacklogMessage ? (
-                          <Typography color="success.main">{addToBacklogMessage}</Typography>
-                        ) : null}
-                        {addToBacklogError ? (
-                          <Typography color="error.light">{addToBacklogError}</Typography>
-                        ) : null}
                       </Stack>
                     ) : (
                       <Stack justifyContent="center" sx={{ flex: 1, minHeight: 260 }}>
@@ -632,11 +662,37 @@ const SearchPage = () => {
         game={selectedGame}
         open={isMobile && isPreviewModalOpen && Boolean(selectedGame)}
         onClose={handleClosePreviewModal}
-        onAddToBacklog={handleAddToBacklog}
-        isAddingToBacklog={isAddingToBacklog}
-        addToBacklogError={addToBacklogError}
-        addToBacklogMessage={addToBacklogMessage}
+        onOpenAddToLibraryModal={handleOpenAddToLibraryModal}
       />
+
+      <AddToLibraryModal
+        game={selectedGame}
+        open={isAddToLibraryModalOpen && Boolean(selectedGame)}
+        onClose={handleCloseAddToLibraryModal}
+        selectedPlatform={selectedPlatform}
+        onSelectedPlatformChange={setSelectedPlatform}
+        selectedStatus={selectedStatus}
+        onSelectedStatusChange={setSelectedStatus}
+        onAddToLibrary={handleAddToLibrary}
+        isAddingToLibrary={isAddingToLibrary}
+        addToLibraryError={addToLibraryError}
+      />
+
+      <Snackbar
+        open={isToastOpen}
+        autoHideDuration={3500}
+        onClose={handleCloseToast}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+      >
+        <Alert
+          onClose={handleCloseToast}
+          severity="success"
+          variant="filled"
+          sx={{ width: '100%' }}
+        >
+          {toastMessage}
+        </Alert>
+      </Snackbar>
     </Box>
   );
 };

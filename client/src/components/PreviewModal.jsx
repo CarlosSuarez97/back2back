@@ -16,10 +16,7 @@ const PreviewModal = ({
   game,
   open,
   onClose,
-  onAddToBacklog,
-  isAddingToBacklog,
-  addToBacklogError,
-  addToBacklogMessage,
+  onOpenAddToLibraryModal,
 }) => {
   return (
     <Dialog
@@ -140,22 +137,13 @@ const PreviewModal = ({
                 </Box>
               </Stack>
 
-              {addToBacklogMessage ? (
-                <Typography color="success.main">{addToBacklogMessage}</Typography>
-              ) : null}
-
-              {addToBacklogError ? (
-                <Typography color="error.light">{addToBacklogError}</Typography>
-              ) : null}
-
               <Button
                 variant="contained"
                 color="secondary"
                 startIcon={<AddRoundedIcon />}
-                onClick={onAddToBacklog}
-                disabled={isAddingToBacklog}
+                onClick={onOpenAddToLibraryModal}
               >
-                {isAddingToBacklog ? 'Adding...' : 'Add to backlog'}
+                Add to library
               </Button>
             </>
           ) : (

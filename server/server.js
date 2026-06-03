@@ -38,6 +38,7 @@ const allowedBacklogStatuses = [
   'Currently Playing',
   'Finished',
 ];
+const platformIconSize = 't_thumb';
 
 let igdbAccessToken = staticIgdbAccessToken || null;
 let igdbTokenExpiresAt = staticIgdbAccessToken ? Number.POSITIVE_INFINITY : 0;
@@ -178,6 +179,22 @@ const getIgdbCoverUrl = (cover) => {
   return null;
 };
 
+const getIgdbImageUrl = (image, size = platformIconSize) => {
+  if (!image) {
+    return null;
+  }
+
+  if (image.image_id) {
+    return `https://images.igdb.com/igdb/image/upload/${size}/${image.image_id}.png`;
+  }
+
+  if (typeof image.url === 'string' && image.url.trim()) {
+    return image.url.startsWith('//') ? `https:${image.url}` : image.url;
+  }
+
+  return null;
+};
+
 const normalizeIgdbGame = (game) => ({
   igdbGameId: game.id,
   title: game.name || 'Untitled game',
@@ -189,6 +206,14 @@ const normalizeIgdbGame = (game) => ({
     ? game.platforms
         .map((platform) => platform?.name)
         .filter(Boolean)
+    : [],
+  platformDetails: Array.isArray(game.platforms)
+    ? game.platforms
+        .map((platform) => ({
+          name: platform?.name,
+          iconUrl: getIgdbImageUrl(platform?.platform_logo),
+        }))
+        .filter((platform) => platform.name)
     : [],
   genres: Array.isArray(game.genres)
     ? game.genres
@@ -205,9 +230,43 @@ const normalizeGameList = (items) => {
 
   return [...new Set(
     items
-      .map((item) => (typeof item === 'string' ? item.trim() : ''))
+      .map((item) => {
+        if (typeof item === 'string') {
+          return item.trim();
+        }
+
+        if (typeof item?.name === 'string') {
+          return item.name.trim();
+        }
+
+        return '';
+      })
       .filter(Boolean),
   )];
+};
+
+const normalizePlatformDetails = (platforms) => {
+  if (!Array.isArray(platforms)) {
+    return [];
+  }
+
+  return platforms
+    .map((platform) => {
+      if (typeof platform === 'string') {
+        return {
+          name: platform.trim(),
+          iconUrl: null,
+        };
+      }
+
+      return {
+        name: typeof platform?.name === 'string' ? platform.name.trim() : '',
+        iconUrl: typeof platform?.iconUrl === 'string' && platform.iconUrl.trim()
+          ? platform.iconUrl.trim()
+          : null,
+      };
+    })
+    .filter((platform) => platform.name);
 };
 
 const getReleaseDateFromYear = (releaseYear) => {
@@ -228,6 +287,7 @@ const validateBacklogGameInput = ({
   title,
   status = 'Not Yet Started',
   platforms,
+  selectedPlatform,
   genres,
   releaseYear,
 }) => {
@@ -249,6 +309,18 @@ const validateBacklogGameInput = ({
 
   if (platforms !== undefined && !Array.isArray(platforms)) {
     return 'Platforms must be provided as a list.';
+  }
+
+  if (selectedPlatform !== undefined && typeof selectedPlatform !== 'string') {
+    return 'Selected platform must be a valid option.';
+  }
+
+  if (selectedPlatform?.trim()) {
+    const normalizedPlatforms = normalizeGameList(platforms);
+
+    if (normalizedPlatforms.length > 0 && !normalizedPlatforms.includes(selectedPlatform.trim())) {
+      return 'Selected platform must match one of the available platforms.';
+    }
   }
 
   if (genres !== undefined && !Array.isArray(genres)) {
@@ -284,15 +356,35 @@ const getOrCreateUserLibrary = async (client, userId) => {
   return createdLibraryResult.rows[0].library_id;
 };
 
+const ensureLibraryDisplayColumns = async () => {
+  await pool.query(`
+    ALTER TABLE game
+    ADD COLUMN IF NOT EXISTS game_cover_url TEXT
+  `);
+
+  await pool.query(`
+    ALTER TABLE game
+    ADD COLUMN IF NOT EXISTS game_platform_icons JSONB NOT NULL DEFAULT '[]'::jsonb
+  `);
+
+  await pool.query(`
+    ALTER TABLE library_game
+    ADD COLUMN IF NOT EXISTS selected_platform TEXT
+  `);
+};
+
 const buildLibraryGameResponse = (game) => ({
   libraryGameId: game.library_game_id,
   gameId: game.game_id,
   title: game.game_name,
   status: game.status,
+  selectedPlatform: game.selected_platform || '',
   summary: game.game_summary || 'No summary available yet.',
   releaseYear: game.release_year ?? null,
   platforms: Array.isArray(game.game_platforms) ? game.game_platforms : [],
+  platformDetails: Array.isArray(game.game_platform_icons) ? game.game_platform_icons : [],
   genres: Array.isArray(game.game_genre) ? game.game_genre : [],
+  coverUrl: game.game_cover_url || null,
 });
 
 const fetchNewIgdbAccessToken = async () => {
@@ -345,7 +437,7 @@ const performIgdbGamesSearch = async (query, { retryOnUnauthorized = true } = {}
   const accessToken = await getIgdbAccessToken();
   const requestBody = [
     `search "${escapeIgdbSearchQuery(query)}";`,
-    'fields name,summary,first_release_date,platforms.name,genres.name,cover.url,cover.image_id;',
+    'fields name,summary,first_release_date,platforms.name,platforms.platform_logo.url,platforms.platform_logo.image_id,genres.name,cover.url,cover.image_id;',
     'where version_parent = null;',
     `limit ${igdbSearchResultLimit};`,
   ].join(' ');
@@ -372,6 +464,73 @@ const performIgdbGamesSearch = async (query, { retryOnUnauthorized = true } = {}
   }
 
   return responseText ? JSON.parse(responseText) : [];
+};
+
+const findBestIgdbDisplayMatch = async ({ title, releaseYear }) => {
+  if (!title || !igdbClientId || (!igdbClientSecret && !igdbAccessToken)) {
+    return null;
+  }
+
+  const games = await performIgdbGamesSearch(title);
+  const normalizedGames = games.map(normalizeIgdbGame);
+  const normalizedTitle = title.trim().toLowerCase();
+
+  return normalizedGames.find((game) =>
+    game.title.toLowerCase() === normalizedTitle && game.releaseYear === releaseYear
+  )
+    || normalizedGames.find((game) => game.title.toLowerCase() === normalizedTitle)
+    || normalizedGames[0]
+    || null;
+};
+
+const enrichLibraryGameDisplayData = async (game) => {
+  const hasCoverArt = Boolean(game.game_cover_url);
+  const hasPlatformIcons =
+    Array.isArray(game.game_platform_icons) && game.game_platform_icons.length > 0;
+
+  if (hasCoverArt && hasPlatformIcons) {
+    return game;
+  }
+
+  try {
+    const igdbGame = await findBestIgdbDisplayMatch({
+      title: game.game_name,
+      releaseYear: game.release_year,
+    });
+
+    if (!igdbGame?.coverUrl && (!igdbGame?.platformDetails || igdbGame.platformDetails.length === 0)) {
+      return game;
+    }
+
+    const updatedGameResult = await pool.query(
+      `
+        UPDATE game
+        SET
+          game_cover_url = COALESCE(game_cover_url, $2),
+          game_platform_icons = CASE
+            WHEN jsonb_array_length(game_platform_icons) = 0 THEN $3::jsonb
+            ELSE game_platform_icons
+          END
+        WHERE game_id = $1
+        RETURNING game_cover_url, game_platform_icons
+      `,
+      [
+        game.game_id,
+        igdbGame.coverUrl,
+        JSON.stringify(igdbGame.platformDetails || []),
+      ],
+    );
+
+    return {
+      ...game,
+      game_cover_url: updatedGameResult.rows[0]?.game_cover_url || game.game_cover_url,
+      game_platform_icons:
+        updatedGameResult.rows[0]?.game_platform_icons || game.game_platform_icons,
+    };
+  } catch (error) {
+    console.error('Library display enrichment error:', error.message);
+    return game;
+  }
 };
 
 // Health Check Route
@@ -562,9 +721,12 @@ app.get('/api/backlog', authenticateToken, async (req, res) => {
           lg.id AS library_game_id,
           lg.game_id,
           lg.status,
+          lg.selected_platform,
           g.game_name,
           g.game_platforms,
+          g.game_platform_icons,
           g.game_genre,
+          g.game_cover_url,
           g.game_summary,
           EXTRACT(YEAR FROM g.game_initial_release_date)::INTEGER AS release_year
         FROM game_library gl
@@ -579,8 +741,12 @@ app.get('/api/backlog', authenticateToken, async (req, res) => {
       [req.user.userId],
     );
 
+    const enrichedGames = await Promise.all(
+      backlogResult.rows.map(enrichLibraryGameDisplayData),
+    );
+
     return res.status(200).json({
-      games: backlogResult.rows.map(buildLibraryGameResponse),
+      games: enrichedGames.map(buildLibraryGameResponse),
     });
   } catch (error) {
     console.error('Backlog fetch error:', error.message);
@@ -597,7 +763,9 @@ app.post('/api/backlog', authenticateToken, async (req, res) => {
     summary = '',
     releaseYear = null,
     platforms = [],
+    selectedPlatform = '',
     genres = [],
+    coverUrl = '',
     status = 'Not Yet Started',
   } = req.body;
 
@@ -605,6 +773,7 @@ app.post('/api/backlog', authenticateToken, async (req, res) => {
     title,
     status,
     platforms,
+    selectedPlatform,
     genres,
     releaseYear,
   });
@@ -616,10 +785,15 @@ app.post('/api/backlog', authenticateToken, async (req, res) => {
   }
 
   const normalizedPlatforms = normalizeGameList(platforms);
+  const normalizedPlatformDetails = normalizePlatformDetails(platforms);
+  const normalizedSelectedPlatform = selectedPlatform.trim();
   const normalizedGenres = normalizeGameList(genres);
   const normalizedReleaseDate = getReleaseDateFromYear(releaseYear);
   const normalizedSummary = typeof summary === 'string' && summary.trim()
     ? summary.trim()
+    : null;
+  const normalizedCoverUrl = typeof coverUrl === 'string' && coverUrl.trim()
+    ? coverUrl.trim()
     : null;
   let client;
 
@@ -637,6 +811,7 @@ app.post('/api/backlog', authenticateToken, async (req, res) => {
           AND game_genre = $3::text[]
           AND game_initial_release_date IS NOT DISTINCT FROM $4::date
           AND game_summary IS NOT DISTINCT FROM $5
+          AND game_cover_url IS NOT DISTINCT FROM $6
         LIMIT 1
       `,
       [
@@ -645,6 +820,7 @@ app.post('/api/backlog', authenticateToken, async (req, res) => {
         normalizedGenres,
         normalizedReleaseDate,
         normalizedSummary,
+        normalizedCoverUrl,
       ],
     );
 
@@ -657,9 +833,11 @@ app.post('/api/backlog', authenticateToken, async (req, res) => {
               game_platforms,
               game_initial_release_date,
               game_genre,
-              game_summary
+              game_summary,
+              game_cover_url,
+              game_platform_icons
             )
-            VALUES ($1, $2::text[], $3::date, $4::text[], $5)
+            VALUES ($1, $2::text[], $3::date, $4::text[], $5, $6, $7::jsonb)
             RETURNING game_id
           `,
           [
@@ -668,18 +846,20 @@ app.post('/api/backlog', authenticateToken, async (req, res) => {
             normalizedReleaseDate,
             normalizedGenres,
             normalizedSummary,
+            normalizedCoverUrl,
+            JSON.stringify(normalizedPlatformDetails),
           ],
         )
       ).rows[0].game_id;
 
     const createdLibraryGameResult = await client.query(
       `
-        INSERT INTO library_game (library_id, game_id, status)
-        VALUES ($1, $2, $3)
+        INSERT INTO library_game (library_id, game_id, status, selected_platform)
+        VALUES ($1, $2, $3, $4)
         ON CONFLICT (library_id, game_id) DO NOTHING
         RETURNING id
       `,
-      [libraryId, gameId, status],
+      [libraryId, gameId, status, normalizedSelectedPlatform || normalizedPlatforms[0] || null],
     );
 
     if (createdLibraryGameResult.rows.length === 0) {
@@ -696,9 +876,12 @@ app.post('/api/backlog', authenticateToken, async (req, res) => {
           lg.id AS library_game_id,
           lg.game_id,
           lg.status,
+          lg.selected_platform,
           g.game_name,
           g.game_platforms,
+          g.game_platform_icons,
           g.game_genre,
+          g.game_cover_url,
           g.game_summary,
           EXTRACT(YEAR FROM g.game_initial_release_date)::INTEGER AS release_year
         FROM library_game lg
@@ -729,6 +912,144 @@ app.post('/api/backlog', authenticateToken, async (req, res) => {
     if (client) {
       client.release();
     }
+  }
+});
+
+app.patch('/api/backlog/:libraryGameId', authenticateToken, async (req, res) => {
+  const libraryGameId = Number.parseInt(req.params.libraryGameId, 10);
+  const {
+    selectedPlatform = '',
+    status = 'Not Yet Started',
+  } = req.body;
+
+  if (!Number.isInteger(libraryGameId)) {
+    return res.status(400).json({
+      message: 'Library game id is invalid.',
+    });
+  }
+
+  if (!allowedBacklogStatuses.includes(status)) {
+    return res.status(400).json({
+      message: 'Game status is invalid.',
+    });
+  }
+
+  if (typeof selectedPlatform !== 'string' || !selectedPlatform.trim()) {
+    return res.status(400).json({
+      message: 'Selected platform is required.',
+    });
+  }
+
+  try {
+    const updatedGameResult = await pool.query(
+      `
+        WITH user_library AS (
+          SELECT library_id
+          FROM game_library
+          WHERE user_id = $1
+        ),
+        target_game AS (
+          SELECT
+            lg.id,
+            lg.game_id,
+            g.game_platforms
+          FROM library_game lg
+          INNER JOIN user_library ul
+            ON ul.library_id = lg.library_id
+          INNER JOIN game g
+            ON g.game_id = lg.game_id
+          WHERE lg.id = $2
+        ),
+        updated_game AS (
+          UPDATE library_game lg
+          SET
+            status = $3,
+            selected_platform = $4
+          FROM target_game tg
+          WHERE lg.id = tg.id
+            AND $4 = ANY(tg.game_platforms)
+          RETURNING lg.id, lg.game_id, lg.status, lg.selected_platform
+        )
+        SELECT
+          ug.id AS library_game_id,
+          ug.game_id,
+          ug.status,
+          ug.selected_platform,
+          g.game_name,
+          g.game_platforms,
+          g.game_platform_icons,
+          g.game_genre,
+          g.game_cover_url,
+          g.game_summary,
+          EXTRACT(YEAR FROM g.game_initial_release_date)::INTEGER AS release_year
+        FROM updated_game ug
+        INNER JOIN game g
+          ON g.game_id = ug.game_id
+      `,
+      [
+        req.user.userId,
+        libraryGameId,
+        status,
+        selectedPlatform.trim(),
+      ],
+    );
+
+    if (updatedGameResult.rows.length === 0) {
+      return res.status(404).json({
+        message: 'Game was not found in your library.',
+      });
+    }
+
+    return res.status(200).json({
+      message: 'Game updated.',
+      game: buildLibraryGameResponse(updatedGameResult.rows[0]),
+    });
+  } catch (error) {
+    console.error('Backlog update error:', error.message);
+
+    return res.status(500).json({
+      message: 'Something went wrong while updating the game.',
+    });
+  }
+});
+
+app.delete('/api/backlog/:libraryGameId', authenticateToken, async (req, res) => {
+  const libraryGameId = Number.parseInt(req.params.libraryGameId, 10);
+
+  if (!Number.isInteger(libraryGameId)) {
+    return res.status(400).json({
+      message: 'Library game id is invalid.',
+    });
+  }
+
+  try {
+    const deletedGameResult = await pool.query(
+      `
+        DELETE FROM library_game lg
+        USING game_library gl
+        WHERE lg.library_id = gl.library_id
+          AND gl.user_id = $1
+          AND lg.id = $2
+        RETURNING lg.id
+      `,
+      [req.user.userId, libraryGameId],
+    );
+
+    if (deletedGameResult.rows.length === 0) {
+      return res.status(404).json({
+        message: 'Game was not found in your library.',
+      });
+    }
+
+    return res.status(200).json({
+      message: 'Game deleted from your library.',
+    });
+  } catch (error) {
+    console.error('Backlog delete error:', error.message);
+
+    return res.status(500).json({
+      message: 'Something went wrong while deleting the game.',
+    });
   }
 });
 
@@ -866,6 +1187,13 @@ app.get('/api/games/search', async (req, res) => {
 });
 
 // Start Server
-app.listen(port, () => {
-  console.log(`Server running on port ${port}`);
-});
+ensureLibraryDisplayColumns()
+  .then(() => {
+    app.listen(port, () => {
+      console.log(`Server running on port ${port}`);
+    });
+  })
+  .catch((error) => {
+    console.error('Database setup error:', error.message);
+    process.exit(1);
+  });

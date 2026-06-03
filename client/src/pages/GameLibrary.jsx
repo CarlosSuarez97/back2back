@@ -1,23 +1,37 @@
 import { useEffect, useState } from 'react';
+import ArrowBackIosNewRoundedIcon from '@mui/icons-material/ArrowBackIosNewRounded';
+import ArrowForwardIosRoundedIcon from '@mui/icons-material/ArrowForwardIosRounded';
+import SportsEsportsRoundedIcon from '@mui/icons-material/SportsEsportsRounded';
 import LibraryBooksRoundedIcon from '@mui/icons-material/LibraryBooksRounded';
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
+import SortRoundedIcon from '@mui/icons-material/SortRounded';
 import TuneRoundedIcon from '@mui/icons-material/TuneRounded';
-import SportsEsportsRoundedIcon from '@mui/icons-material/SportsEsportsRounded';
 import {
+  Alert,
   Box,
   Container,
+  IconButton,
   InputAdornment,
   MenuItem,
   Paper,
+  Snackbar,
   Stack,
   TextField,
   Typography,
+  useMediaQuery,
+  useTheme,
 } from '@mui/material';
+import EditGame from '../components/EditGame';
 
 const backlogStatuses = {
   notStarted: 'Not Yet Started',
   playing: 'Currently Playing',
   finished: 'Finished',
+};
+const sortOptions = {
+  alphabetical: 'alphabetical',
+  recentlyAdded: 'recentlyAdded',
+  releaseYear: 'releaseYear',
 };
 const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
 
@@ -76,13 +90,25 @@ const buildCoverGradient = (index) => {
 };
 
 const GameLibrary = () => {
+  const theme = useTheme();
+  const isDesktop = useMediaQuery(theme.breakpoints.up('md'));
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [sortOption, setSortOption] = useState(sortOptions.alphabetical);
+  const [carouselPage, setCarouselPage] = useState(0);
   const [libraryGames, setLibraryGames] = useState([]);
   const [isLoadingLibrary, setIsLoadingLibrary] = useState(true);
   const [libraryError, setLibraryError] = useState('');
+  const [selectedGame, setSelectedGame] = useState(null);
+  const [selectedPlatform, setSelectedPlatform] = useState('');
+  const [selectedStatus, setSelectedStatus] = useState(backlogStatuses.notStarted);
+  const [isSavingGame, setIsSavingGame] = useState(false);
+  const [isDeletingGame, setIsDeletingGame] = useState(false);
+  const [editGameError, setEditGameError] = useState('');
+  const [toastMessage, setToastMessage] = useState('');
+  const [isToastOpen, setIsToastOpen] = useState(false);
 
-  useEffect(() => {
+  const loadLibraryGames = async () => {
     const token = window.localStorage.getItem('back2back-token');
 
     if (!token) {
@@ -91,38 +117,38 @@ const GameLibrary = () => {
       return;
     }
 
-    const loadLibraryGames = async () => {
-      try {
-        setIsLoadingLibrary(true);
-        setLibraryError('');
+    try {
+      setIsLoadingLibrary(true);
+      setLibraryError('');
 
-        const response = await fetch(`${apiBaseUrl}/api/backlog`, {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        });
+      const response = await fetch(`${apiBaseUrl}/api/backlog`, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
 
-        const responseData = await response.json();
+      const responseData = await response.json();
 
-        if (!response.ok) {
-          throw new Error(responseData.message || 'Unable to load your library.');
-        }
-
-        setLibraryGames(Array.isArray(responseData.games) ? responseData.games : []);
-      } catch (error) {
-        setLibraryGames([]);
-        setLibraryError(error.message || 'Unable to load your library.');
-      } finally {
-        setIsLoadingLibrary(false);
+      if (!response.ok) {
+        throw new Error(responseData.message || 'Unable to load your library.');
       }
-    };
 
+      setLibraryGames(Array.isArray(responseData.games) ? responseData.games : []);
+    } catch (error) {
+      setLibraryGames([]);
+      setLibraryError(error.message || 'Unable to load your library.');
+    } finally {
+      setIsLoadingLibrary(false);
+    }
+  };
+
+  useEffect(() => {
     loadLibraryGames();
   }, []);
 
+  const gamesPerPage = isDesktop ? 4 : 1;
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const filteredGames = [...libraryGames]
-    .sort((firstGame, secondGame) => firstGame.title.localeCompare(secondGame.title))
     .filter((game) => {
       const matchesSearch =
         !normalizedQuery ||
@@ -131,8 +157,152 @@ const GameLibrary = () => {
       const matchesStatus = statusFilter === 'all' || game.status === statusFilter;
 
       return matchesSearch && matchesStatus;
+    })
+    .sort((firstGame, secondGame) => {
+      if (sortOption === sortOptions.recentlyAdded) {
+        return (secondGame.libraryGameId || 0) - (firstGame.libraryGameId || 0);
+      }
+
+      if (sortOption === sortOptions.releaseYear) {
+        return (secondGame.releaseYear || 0) - (firstGame.releaseYear || 0)
+          || firstGame.title.localeCompare(secondGame.title);
+      }
+
+      return firstGame.title.localeCompare(secondGame.title);
     });
   const hasLibraryGames = libraryGames.length > 0;
+  const totalCarouselPages = Math.max(1, Math.ceil(filteredGames.length / gamesPerPage));
+  const visibleGames = filteredGames.slice(
+    carouselPage * gamesPerPage,
+    carouselPage * gamesPerPage + gamesPerPage,
+  );
+
+  useEffect(() => {
+    setCarouselPage(0);
+  }, [searchQuery, statusFilter, sortOption, gamesPerPage]);
+
+  useEffect(() => {
+    setCarouselPage((currentPage) => Math.min(currentPage, totalCarouselPages - 1));
+  }, [totalCarouselPages]);
+
+  const handlePreviousCarouselPage = () => {
+    setCarouselPage((currentPage) => Math.max(currentPage - 1, 0));
+  };
+
+  const handleNextCarouselPage = () => {
+    setCarouselPage((currentPage) => Math.min(currentPage + 1, totalCarouselPages - 1));
+  };
+
+  const handleOpenEditGame = (game) => {
+    setSelectedGame(game);
+    setSelectedPlatform(game.selectedPlatform || game.platforms?.[0] || '');
+    setSelectedStatus(game.status || backlogStatuses.notStarted);
+    setEditGameError('');
+  };
+
+  const handleCloseEditGame = () => {
+    setSelectedGame(null);
+    setEditGameError('');
+  };
+
+  const handleSaveGame = async () => {
+    if (!selectedGame) {
+      return;
+    }
+
+    const token = window.localStorage.getItem('back2back-token');
+
+    if (!token) {
+      setEditGameError('Please log in again to update this game.');
+      return;
+    }
+
+    try {
+      setIsSavingGame(true);
+      setEditGameError('');
+
+      const response = await fetch(`${apiBaseUrl}/api/backlog/${selectedGame.libraryGameId}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          selectedPlatform,
+          status: selectedStatus,
+        }),
+      });
+
+      const responseData = await response.json();
+
+      if (!response.ok) {
+        throw new Error(responseData.message || 'Unable to update this game.');
+      }
+
+      setLibraryGames((currentGames) =>
+        currentGames.map((game) =>
+          game.libraryGameId === responseData.game.libraryGameId ? responseData.game : game,
+        ),
+      );
+      setToastMessage(responseData.message || 'Game updated.');
+      setIsToastOpen(true);
+      handleCloseEditGame();
+    } catch (error) {
+      setEditGameError(error.message || 'Unable to update this game.');
+    } finally {
+      setIsSavingGame(false);
+    }
+  };
+
+  const handleDeleteGame = async () => {
+    if (!selectedGame) {
+      return;
+    }
+
+    const token = window.localStorage.getItem('back2back-token');
+
+    if (!token) {
+      setEditGameError('Please log in again to delete this game.');
+      return;
+    }
+
+    try {
+      setIsDeletingGame(true);
+      setEditGameError('');
+
+      const response = await fetch(`${apiBaseUrl}/api/backlog/${selectedGame.libraryGameId}`, {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
+
+      const responseData = await response.json();
+
+      if (!response.ok) {
+        throw new Error(responseData.message || 'Unable to delete this game.');
+      }
+
+      setLibraryGames((currentGames) =>
+        currentGames.filter((game) => game.libraryGameId !== selectedGame.libraryGameId),
+      );
+      setToastMessage(responseData.message || 'Game deleted from your library.');
+      setIsToastOpen(true);
+      handleCloseEditGame();
+    } catch (error) {
+      setEditGameError(error.message || 'Unable to delete this game.');
+    } finally {
+      setIsDeletingGame(false);
+    }
+  };
+
+  const handleCloseToast = (_, reason) => {
+    if (reason === 'clickaway') {
+      return;
+    }
+
+    setIsToastOpen(false);
+  };
 
   return (
     <Box sx={pageBackground}>
@@ -188,7 +358,10 @@ const GameLibrary = () => {
               <Box
                 sx={{
                   display: 'grid',
-                  gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 1.4fr) minmax(220px, 0.8fr)' },
+                  gridTemplateColumns: {
+                    xs: '1fr',
+                    md: 'minmax(0, 1.25fr) minmax(210px, 0.8fr) minmax(210px, 0.8fr)',
+                  },
                   gap: 2,
                 }}
               >
@@ -225,6 +398,27 @@ const GameLibrary = () => {
                   <MenuItem value={backlogStatuses.notStarted}>Not Yet Started</MenuItem>
                   <MenuItem value={backlogStatuses.playing}>Currently Playing</MenuItem>
                   <MenuItem value={backlogStatuses.finished}>Finished</MenuItem>
+                </TextField>
+
+                <TextField
+                  select
+                  fullWidth
+                  label="Sort by"
+                  value={sortOption}
+                  onChange={(event) => setSortOption(event.target.value)}
+                  InputProps={{
+                    startAdornment: (
+                      <InputAdornment position="start">
+                        <SortRoundedIcon color="action" />
+                      </InputAdornment>
+                    ),
+                  }}
+                >
+                  <MenuItem value={sortOptions.alphabetical}>Alphabetical</MenuItem>
+                  <MenuItem value={sortOptions.recentlyAdded}>
+                    Most recently added
+                  </MenuItem>
+                  <MenuItem value={sortOptions.releaseYear}>Release year</MenuItem>
                 </TextField>
               </Box>
 
@@ -356,111 +550,252 @@ const GameLibrary = () => {
               ) : null}
 
               {!isLoadingLibrary && !libraryError && filteredGames.length > 0 ? (
-                <Box
-                  sx={{
-                    display: 'grid',
-                    gridTemplateColumns: {
-                      xs: '1fr',
-                      sm: 'repeat(2, minmax(0, 1fr))',
-                      lg: 'repeat(3, minmax(0, 1fr))',
-                    },
-                    gap: 2,
-                  }}
-                >
-                  {filteredGames.map((game, index) => {
-                    const statusTone = getStatusTone(game.status);
+                <Stack spacing={2}>
+                  <Stack
+                    direction="row"
+                    spacing={1.25}
+                    justifyContent="space-between"
+                    alignItems="center"
+                  >
+                    <IconButton
+                      aria-label="Show previous games"
+                      onClick={handlePreviousCarouselPage}
+                      disabled={carouselPage === 0}
+                      sx={(theme) => ({
+                        width: 48,
+                        height: 48,
+                        border: `1px solid ${
+                          theme.palette.mode === 'light'
+                            ? 'rgba(34, 27, 55, 0.12)'
+                            : 'rgba(255, 255, 255, 0.10)'
+                        }`,
+                        backgroundColor:
+                          theme.palette.mode === 'light'
+                            ? 'rgba(255, 255, 255, 0.68)'
+                            : 'rgba(255, 255, 255, 0.08)',
+                      })}
+                    >
+                      <ArrowBackIosNewRoundedIcon fontSize="small" />
+                    </IconButton>
 
-                    return (
-                      <Paper
-                        key={game.libraryGameId}
-                        elevation={0}
-                        sx={(theme) => ({
-                          ...surfaceStyles(theme),
-                          p: 1.5,
-                          borderRadius: 5,
-                          overflow: 'hidden',
-                        })}
-                      >
-                        <Stack spacing={1.5}>
-                          <Box
-                            sx={{
-                              position: 'relative',
-                              minHeight: 190,
-                              borderRadius: 4,
-                              p: 2,
-                              display: 'flex',
-                              alignItems: 'flex-end',
-                              background: buildCoverGradient(index),
-                              color: '#fff',
-                            }}
-                          >
+                    <Typography color="text.secondary" sx={{ fontWeight: 700 }}>
+                      Page {carouselPage + 1} of {totalCarouselPages}
+                    </Typography>
+
+                    <IconButton
+                      aria-label="Show next games"
+                      onClick={handleNextCarouselPage}
+                      disabled={carouselPage >= totalCarouselPages - 1}
+                      sx={(theme) => ({
+                        width: 48,
+                        height: 48,
+                        border: `1px solid ${
+                          theme.palette.mode === 'light'
+                            ? 'rgba(34, 27, 55, 0.12)'
+                            : 'rgba(255, 255, 255, 0.10)'
+                        }`,
+                        backgroundColor:
+                          theme.palette.mode === 'light'
+                            ? 'rgba(255, 255, 255, 0.68)'
+                            : 'rgba(255, 255, 255, 0.08)',
+                      })}
+                    >
+                      <ArrowForwardIosRoundedIcon fontSize="small" />
+                    </IconButton>
+                  </Stack>
+
+                  <Box
+                    sx={{
+                      display: 'grid',
+                      gridTemplateColumns: {
+                        xs: '1fr',
+                        md: 'repeat(4, minmax(0, 1fr))',
+                      },
+                      gap: 2,
+                      alignItems: 'start',
+                    }}
+                  >
+                    {visibleGames.map((game, index) => {
+                      const statusTone = getStatusTone(game.status);
+                      const platformName = game.selectedPlatform || game.platforms?.[0] || 'Platform unavailable';
+
+                      return (
+                        <Box
+                          key={game.libraryGameId}
+                          component="button"
+                          type="button"
+                          aria-label={`Edit ${game.title}`}
+                          onClick={() => handleOpenEditGame(game)}
+                          sx={(theme) => ({
+                            ...surfaceStyles(theme),
+                            width: '100%',
+                            maxWidth: { xs: 360, md: 240 },
+                            justifySelf: 'center',
+                            p: 0.75,
+                            borderRadius: 5,
+                            overflow: 'hidden',
+                            cursor: 'pointer',
+                            color: 'text.primary',
+                            backgroundColor:
+                              theme.palette.mode === 'light'
+                                ? 'rgba(255, 252, 245, 0.82)'
+                                : 'rgba(29, 24, 46, 0.84)',
+                            textAlign: 'left',
+                            transition: 'transform 160ms ease, box-shadow 160ms ease',
+                            '&:hover': {
+                              transform: 'translateY(-3px)',
+                              boxShadow:
+                                theme.palette.mode === 'light'
+                                  ? '0 24px 58px rgba(70, 39, 131, 0.18)'
+                                  : '0 26px 64px rgba(5, 0, 20, 0.44)',
+                            },
+                            '&:focus-visible': {
+                              outline: `3px solid ${theme.palette.secondary.main}`,
+                              outlineOffset: 3,
+                            },
+                          })}
+                        >
+                          <Stack spacing={1.25}>
                             <Box
                               sx={{
-                                position: 'absolute',
-                                top: 14,
-                                left: 14,
-                                px: 1.1,
-                                py: 0.45,
-                                borderRadius: 999,
-                                backdropFilter: 'blur(10px)',
-                                backgroundColor: 'rgba(255, 255, 255, 0.18)',
+                                position: 'relative',
+                                aspectRatio: '3 / 4',
+                                borderRadius: 4,
+                                overflow: 'hidden',
+                                background: buildCoverGradient(index),
                               }}
                             >
-                              <Typography variant="caption" sx={{ fontWeight: 800, color: '#fff' }}>
-                                {game.releaseYear || 'TBA'}
-                              </Typography>
-                            </Box>
+                              {game.coverUrl ? (
+                                <Box
+                                  component="img"
+                                  src={game.coverUrl}
+                                  alt={`${game.title} box art`}
+                                  sx={{
+                                    width: '100%',
+                                    height: '100%',
+                                    display: 'block',
+                                    objectFit: 'cover',
+                                  }}
+                                />
+                              ) : (
+                                <Stack
+                                  alignItems="center"
+                                  justifyContent="center"
+                                  sx={{
+                                    height: '100%',
+                                    p: 2,
+                                    color: '#fff',
+                                    textAlign: 'center',
+                                  }}
+                                >
+                                  <SportsEsportsRoundedIcon />
+                                  <Typography variant="body2" sx={{ mt: 1, fontWeight: 800 }}>
+                                    No boxart available
+                                  </Typography>
+                                </Stack>
+                              )}
 
-                            <Typography
-                              variant="h4"
-                              sx={{
-                                maxWidth: '80%',
-                                fontWeight: 800,
-                                lineHeight: 1.05,
-                                textShadow: '0 8px 24px rgba(15, 9, 29, 0.32)',
-                              }}
-                            >
-                              {game.title}
-                            </Typography>
-                          </Box>
-
-                          <Stack spacing={1}>
-                            <Box
-                              sx={{
-                                alignSelf: 'flex-start',
-                                px: 1.2,
-                                py: 0.5,
-                                borderRadius: 999,
-                                background: statusTone.background,
-                              }}
-                            >
-                              <Typography
-                                variant="caption"
-                                sx={{ fontWeight: 800, color: statusTone.color }}
+                              <Box
+                                sx={{
+                                  position: 'absolute',
+                                  top: 12,
+                                  left: 12,
+                                  px: 1,
+                                  py: 0.4,
+                                  borderRadius: 999,
+                                  backdropFilter: 'blur(10px)',
+                                  backgroundColor: 'rgba(15, 9, 29, 0.48)',
+                                }}
                               >
-                                {game.status}
-                              </Typography>
+                                <Typography variant="caption" sx={{ fontWeight: 800, color: '#fff' }}>
+                                  {game.releaseYear || 'TBA'}
+                                </Typography>
+                              </Box>
                             </Box>
 
-                            <Box>
-                              <Typography variant="h6" sx={{ fontWeight: 800 }}>
-                                {game.title}
-                              </Typography>
-                              <Typography color="text.secondary" variant="body2" sx={{ mt: 0.5 }}>
-                                {game.platforms.join(' | ')}
-                              </Typography>
-                            </Box>
+                            <Stack direction="row" spacing={1} alignItems="center">
+                              <Box
+                                sx={{
+                                  px: 1.2,
+                                  py: 0.75,
+                                  borderRadius: 999,
+                                  background: statusTone.background,
+                                }}
+                              >
+                                <Typography
+                                  variant="body2"
+                                  sx={{ fontWeight: 800, color: statusTone.color }}
+                                >
+                                  {game.status}
+                                </Typography>
+                              </Box>
+
+                              <Box
+                                sx={(theme) => ({
+                                  px: 1.2,
+                                  py: 0.75,
+                                  borderRadius: 999,
+                                  backgroundColor:
+                                    theme.palette.mode === 'light'
+                                      ? 'rgba(34, 27, 55, 0.08)'
+                                      : 'rgba(255, 255, 255, 0.12)',
+                                  border: `1px solid ${
+                                    theme.palette.mode === 'light'
+                                      ? 'rgba(34, 27, 55, 0.10)'
+                                      : 'rgba(255, 255, 255, 0.10)'
+                                  }`,
+                                })}
+                              >
+                                <Typography
+                                  variant="body2"
+                                  sx={{ color: 'text.secondary', fontWeight: 800 }}
+                                >
+                                  {platformName}
+                                </Typography>
+                              </Box>
+                            </Stack>
                           </Stack>
-                        </Stack>
-                      </Paper>
-                    );
-                  })}
-                </Box>
+                        </Box>
+                      );
+                    })}
+                  </Box>
+                </Stack>
               ) : null}
             </Stack>
           </Paper>
         </Stack>
       </Container>
+
+      <EditGame
+        game={selectedGame}
+        open={Boolean(selectedGame)}
+        onClose={handleCloseEditGame}
+        selectedPlatform={selectedPlatform}
+        onSelectedPlatformChange={setSelectedPlatform}
+        selectedStatus={selectedStatus}
+        onSelectedStatusChange={setSelectedStatus}
+        onSaveGame={handleSaveGame}
+        onDeleteGame={handleDeleteGame}
+        isSavingGame={isSavingGame}
+        isDeletingGame={isDeletingGame}
+        editGameError={editGameError}
+      />
+
+      <Snackbar
+        open={isToastOpen}
+        autoHideDuration={3500}
+        onClose={handleCloseToast}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+      >
+        <Alert
+          onClose={handleCloseToast}
+          severity="success"
+          variant="filled"
+          sx={{ width: '100%' }}
+        >
+          {toastMessage}
+        </Alert>
+      </Snackbar>
     </Box>
   );
 };
