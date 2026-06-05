@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import ArrowBackIosNewRoundedIcon from '@mui/icons-material/ArrowBackIosNewRounded';
 import ArrowForwardIosRoundedIcon from '@mui/icons-material/ArrowForwardIosRounded';
 import SportsEsportsRoundedIcon from '@mui/icons-material/SportsEsportsRounded';
@@ -9,9 +9,11 @@ import TuneRoundedIcon from '@mui/icons-material/TuneRounded';
 import {
   Alert,
   Box,
+  Checkbox,
   Container,
   IconButton,
   InputAdornment,
+  ListSubheader,
   MenuItem,
   Paper,
   Snackbar,
@@ -32,6 +34,10 @@ const sortOptions = {
   alphabetical: 'alphabetical',
   recentlyAdded: 'recentlyAdded',
   releaseYear: 'releaseYear',
+};
+const filterGroups = {
+  platform: 'platform',
+  genre: 'genre',
 };
 const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
 
@@ -93,9 +99,10 @@ const GameLibrary = () => {
   const theme = useTheme();
   const isDesktop = useMediaQuery(theme.breakpoints.up('md'));
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all');
+  const [libraryFilters, setLibraryFilters] = useState([]);
   const [sortOption, setSortOption] = useState(sortOptions.alphabetical);
   const [carouselPage, setCarouselPage] = useState(0);
+  const [carouselDirection, setCarouselDirection] = useState(1);
   const [libraryGames, setLibraryGames] = useState([]);
   const [isLoadingLibrary, setIsLoadingLibrary] = useState(true);
   const [libraryError, setLibraryError] = useState('');
@@ -148,15 +155,49 @@ const GameLibrary = () => {
 
   const gamesPerPage = isDesktop ? 4 : 1;
   const normalizedQuery = searchQuery.trim().toLowerCase();
+  const platformFilterOptions = useMemo(
+    () =>
+      [
+        ...new Set(
+          libraryGames
+            .map((game) => game.selectedPlatform || game.platforms?.[0])
+            .filter(Boolean),
+        ),
+      ]
+        .filter(Boolean)
+        .sort((firstPlatform, secondPlatform) => firstPlatform.localeCompare(secondPlatform)),
+    [libraryGames],
+  );
+  const genreFilterOptions = useMemo(
+    () =>
+      [...new Set(libraryGames.flatMap((game) => game.genres || []))]
+        .filter(Boolean)
+        .sort((firstGenre, secondGenre) => firstGenre.localeCompare(secondGenre)),
+    [libraryGames],
+  );
+  const selectedPlatformFilters = libraryFilters
+    .filter((filterValue) => filterValue.startsWith(`${filterGroups.platform}:`))
+    .map((filterValue) => filterValue.replace(`${filterGroups.platform}:`, ''));
+  const selectedGenreFilters = libraryFilters
+    .filter((filterValue) => filterValue.startsWith(`${filterGroups.genre}:`))
+    .map((filterValue) => filterValue.replace(`${filterGroups.genre}:`, ''));
   const filteredGames = [...libraryGames]
     .filter((game) => {
+      const gamePlatforms = game.platforms || [];
+      const gameGenres = game.genres || [];
       const matchesSearch =
         !normalizedQuery ||
         game.title.toLowerCase().includes(normalizedQuery) ||
-        game.platforms.some((platform) => platform.toLowerCase().includes(normalizedQuery));
-      const matchesStatus = statusFilter === 'all' || game.status === statusFilter;
+        gamePlatforms.some((platform) => platform.toLowerCase().includes(normalizedQuery)) ||
+        gameGenres.some((genre) => genre.toLowerCase().includes(normalizedQuery));
+      const matchesPlatformFilter =
+        selectedPlatformFilters.length === 0 ||
+        selectedPlatformFilters.includes(game.selectedPlatform || gamePlatforms[0]);
+      const matchesGenreFilter =
+        selectedGenreFilters.length === 0 ||
+        gameGenres.some((genre) => selectedGenreFilters.includes(genre));
 
-      return matchesSearch && matchesStatus;
+      return matchesSearch && matchesPlatformFilter && matchesGenreFilter;
     })
     .sort((firstGame, secondGame) => {
       if (sortOption === sortOptions.recentlyAdded) {
@@ -179,18 +220,26 @@ const GameLibrary = () => {
 
   useEffect(() => {
     setCarouselPage(0);
-  }, [searchQuery, statusFilter, sortOption, gamesPerPage]);
+  }, [searchQuery, libraryFilters, sortOption, gamesPerPage]);
 
   useEffect(() => {
     setCarouselPage((currentPage) => Math.min(currentPage, totalCarouselPages - 1));
   }, [totalCarouselPages]);
 
   const handlePreviousCarouselPage = () => {
+    setCarouselDirection(-1);
     setCarouselPage((currentPage) => Math.max(currentPage - 1, 0));
   };
 
   const handleNextCarouselPage = () => {
+    setCarouselDirection(1);
     setCarouselPage((currentPage) => Math.min(currentPage + 1, totalCarouselPages - 1));
+  };
+
+  const handleLibraryFiltersChange = (event) => {
+    const { value } = event.target;
+
+    setLibraryFilters(typeof value === 'string' ? value.split(',') : value);
   };
 
   const handleOpenEditGame = (game) => {
@@ -339,8 +388,8 @@ const GameLibrary = () => {
               <Box>
                 <Typography variant="h2">Games Library</Typography>
                 <Typography color="text.secondary">
-                  Search your backlog, filter by status, and scan saved titles in alphabetical
-                  order.
+                  Search your backlog, filter by platform or genre, and scan saved titles in
+                  alphabetical order.
                 </Typography>
               </Box>
             </Stack>
@@ -368,7 +417,7 @@ const GameLibrary = () => {
                 <TextField
                   fullWidth
                   label="Search your library"
-                  placeholder="Search by title or platform"
+                  placeholder="Search by title, platform, or genre"
                   value={searchQuery}
                   onChange={(event) => setSearchQuery(event.target.value)}
                   InputProps={{
@@ -383,9 +432,10 @@ const GameLibrary = () => {
                 <TextField
                   select
                   fullWidth
-                  label="Filter by status"
-                  value={statusFilter}
-                  onChange={(event) => setStatusFilter(event.target.value)}
+                  label="Filter by platform or genre"
+                  value={libraryFilters}
+                  onChange={handleLibraryFiltersChange}
+                  InputLabelProps={{ shrink: true }}
                   InputProps={{
                     startAdornment: (
                       <InputAdornment position="start">
@@ -393,11 +443,47 @@ const GameLibrary = () => {
                       </InputAdornment>
                     ),
                   }}
+                  SelectProps={{
+                    displayEmpty: true,
+                    multiple: true,
+                    renderValue: (selected) =>
+                      selected.length === 0
+                        ? 'All platforms and genres'
+                        : selected
+                            .map((filterValue) => filterValue.split(':').slice(1).join(':'))
+                            .join(', '),
+                  }}
                 >
-                  <MenuItem value="all">All statuses</MenuItem>
-                  <MenuItem value={backlogStatuses.notStarted}>Not Yet Started</MenuItem>
-                  <MenuItem value={backlogStatuses.playing}>Currently Playing</MenuItem>
-                  <MenuItem value={backlogStatuses.finished}>Finished</MenuItem>
+                  <ListSubheader>Systems / platforms</ListSubheader>
+                  {platformFilterOptions.length > 0 ? (
+                    platformFilterOptions.map((platform) => {
+                      const filterValue = `${filterGroups.platform}:${platform}`;
+
+                      return (
+                        <MenuItem key={filterValue} value={filterValue}>
+                          <Checkbox checked={libraryFilters.includes(filterValue)} />
+                          {platform}
+                        </MenuItem>
+                      );
+                    })
+                  ) : (
+                    <MenuItem disabled>No platforms available</MenuItem>
+                  )}
+                  <ListSubheader>Genres</ListSubheader>
+                  {genreFilterOptions.length > 0 ? (
+                    genreFilterOptions.map((genre) => {
+                      const filterValue = `${filterGroups.genre}:${genre}`;
+
+                      return (
+                        <MenuItem key={filterValue} value={filterValue}>
+                          <Checkbox checked={libraryFilters.includes(filterValue)} />
+                          {genre}
+                        </MenuItem>
+                      );
+                    })
+                  ) : (
+                    <MenuItem disabled>No genres available</MenuItem>
+                  )}
                 </TextField>
 
                 <TextField
@@ -543,7 +629,7 @@ const GameLibrary = () => {
                       No games match these filters
                     </Typography>
                     <Typography color="text.secondary">
-                      Try a different title, platform, or status to widen the results.
+                      Try a different title, platform, or genre to widen the results.
                     </Typography>
                   </Stack>
                 </Paper>
@@ -604,160 +690,190 @@ const GameLibrary = () => {
                     </IconButton>
                   </Stack>
 
-                  <Box
-                    sx={{
-                      display: 'grid',
-                      gridTemplateColumns: {
-                        xs: '1fr',
-                        md: 'repeat(4, minmax(0, 1fr))',
-                      },
-                      gap: 2,
-                      alignItems: 'start',
-                    }}
-                  >
-                    {visibleGames.map((game, index) => {
-                      const statusTone = getStatusTone(game.status);
-                      const platformName = game.selectedPlatform || game.platforms?.[0] || 'Platform unavailable';
+                  <Box sx={{ overflow: 'hidden', px: 0.5, mx: -0.5 }}>
+                    <Box
+                      key={`${carouselPage}-${gamesPerPage}`}
+                      sx={{
+                        display: 'grid',
+                        gridTemplateColumns: {
+                          xs: '1fr',
+                          md: 'repeat(4, minmax(0, 1fr))',
+                        },
+                        gap: 2,
+                        alignItems: 'start',
+                        animation:
+                          carouselDirection > 0
+                            ? 'slideInFromRight 260ms ease both'
+                            : 'slideInFromLeft 260ms ease both',
+                        '@keyframes slideInFromRight': {
+                          from: {
+                            opacity: 0,
+                            transform: 'translateX(28px)',
+                          },
+                          to: {
+                            opacity: 1,
+                            transform: 'translateX(0)',
+                          },
+                        },
+                        '@keyframes slideInFromLeft': {
+                          from: {
+                            opacity: 0,
+                            transform: 'translateX(-28px)',
+                          },
+                          to: {
+                            opacity: 1,
+                            transform: 'translateX(0)',
+                          },
+                        },
+                        '@media (prefers-reduced-motion: reduce)': {
+                          animation: 'none',
+                        },
+                      }}
+                    >
+                      {visibleGames.map((game, index) => {
+                        const statusTone = getStatusTone(game.status);
+                        const platformName = game.selectedPlatform || game.platforms?.[0] || 'Platform unavailable';
 
-                      return (
-                        <Box
-                          key={game.libraryGameId}
-                          component="button"
-                          type="button"
-                          aria-label={`Edit ${game.title}`}
-                          onClick={() => handleOpenEditGame(game)}
-                          sx={(theme) => ({
-                            ...surfaceStyles(theme),
-                            width: '100%',
-                            maxWidth: { xs: 360, md: 240 },
-                            justifySelf: 'center',
-                            p: 0.75,
-                            borderRadius: 5,
-                            overflow: 'hidden',
-                            cursor: 'pointer',
-                            color: 'text.primary',
-                            backgroundColor:
-                              theme.palette.mode === 'light'
-                                ? 'rgba(255, 252, 245, 0.82)'
-                                : 'rgba(29, 24, 46, 0.84)',
-                            textAlign: 'left',
-                            transition: 'transform 160ms ease, box-shadow 160ms ease',
-                            '&:hover': {
-                              transform: 'translateY(-3px)',
-                              boxShadow:
+                        return (
+                          <Box
+                            key={game.libraryGameId}
+                            component="button"
+                            type="button"
+                            aria-label={`Edit ${game.title}`}
+                            onClick={() => handleOpenEditGame(game)}
+                            sx={(theme) => ({
+                              ...surfaceStyles(theme),
+                              width: '100%',
+                              maxWidth: { xs: 360, md: 240 },
+                              justifySelf: 'center',
+                              p: 0.75,
+                              borderRadius: 5,
+                              overflow: 'hidden',
+                              cursor: 'pointer',
+                              color: 'text.primary',
+                              backgroundColor:
                                 theme.palette.mode === 'light'
-                                  ? '0 24px 58px rgba(70, 39, 131, 0.18)'
-                                  : '0 26px 64px rgba(5, 0, 20, 0.44)',
-                            },
-                            '&:focus-visible': {
-                              outline: `3px solid ${theme.palette.secondary.main}`,
-                              outlineOffset: 3,
-                            },
-                          })}
-                        >
-                          <Stack spacing={1.25}>
-                            <Box
-                              sx={{
-                                position: 'relative',
-                                aspectRatio: '3 / 4',
-                                borderRadius: 4,
-                                overflow: 'hidden',
-                                background: buildCoverGradient(index),
-                              }}
-                            >
-                              {game.coverUrl ? (
+                                  ? 'rgba(255, 252, 245, 0.82)'
+                                  : 'rgba(29, 24, 46, 0.84)',
+                              textAlign: 'left',
+                              transition: 'transform 160ms ease, box-shadow 160ms ease',
+                              '&:hover': {
+                                transform: 'translateY(-3px)',
+                                boxShadow:
+                                  theme.palette.mode === 'light'
+                                    ? '0 24px 58px rgba(70, 39, 131, 0.18)'
+                                    : '0 26px 64px rgba(5, 0, 20, 0.44)',
+                              },
+                              '&:focus-visible': {
+                                outline: `3px solid ${theme.palette.secondary.main}`,
+                                outlineOffset: 3,
+                              },
+                            })}
+                          >
+                            <Stack spacing={1.25}>
+                              <Box
+                                sx={{
+                                  position: 'relative',
+                                  aspectRatio: '3 / 4',
+                                  borderRadius: 4,
+                                  overflow: 'hidden',
+                                  background: buildCoverGradient(index),
+                                }}
+                              >
+                                {game.coverUrl ? (
+                                  <Box
+                                    component="img"
+                                    src={game.coverUrl}
+                                    alt={`${game.title} box art`}
+                                    sx={{
+                                      width: '100%',
+                                      height: '100%',
+                                      display: 'block',
+                                      objectFit: 'cover',
+                                    }}
+                                  />
+                                ) : (
+                                  <Stack
+                                    alignItems="center"
+                                    justifyContent="center"
+                                    sx={{
+                                      height: '100%',
+                                      p: 2,
+                                      color: '#fff',
+                                      textAlign: 'center',
+                                    }}
+                                  >
+                                    <SportsEsportsRoundedIcon />
+                                    <Typography variant="body2" sx={{ mt: 1, fontWeight: 800 }}>
+                                      No boxart available
+                                    </Typography>
+                                  </Stack>
+                                )}
+
                                 <Box
-                                  component="img"
-                                  src={game.coverUrl}
-                                  alt={`${game.title} box art`}
                                   sx={{
-                                    width: '100%',
-                                    height: '100%',
-                                    display: 'block',
-                                    objectFit: 'cover',
-                                  }}
-                                />
-                              ) : (
-                                <Stack
-                                  alignItems="center"
-                                  justifyContent="center"
-                                  sx={{
-                                    height: '100%',
-                                    p: 2,
-                                    color: '#fff',
-                                    textAlign: 'center',
+                                    position: 'absolute',
+                                    top: 12,
+                                    left: 12,
+                                    px: 1,
+                                    py: 0.4,
+                                    borderRadius: 999,
+                                    backdropFilter: 'blur(10px)',
+                                    backgroundColor: 'rgba(15, 9, 29, 0.48)',
                                   }}
                                 >
-                                  <SportsEsportsRoundedIcon />
-                                  <Typography variant="body2" sx={{ mt: 1, fontWeight: 800 }}>
-                                    No boxart available
+                                  <Typography variant="caption" sx={{ fontWeight: 800, color: '#fff' }}>
+                                    {game.releaseYear || 'TBA'}
                                   </Typography>
-                                </Stack>
-                              )}
-
-                              <Box
-                                sx={{
-                                  position: 'absolute',
-                                  top: 12,
-                                  left: 12,
-                                  px: 1,
-                                  py: 0.4,
-                                  borderRadius: 999,
-                                  backdropFilter: 'blur(10px)',
-                                  backgroundColor: 'rgba(15, 9, 29, 0.48)',
-                                }}
-                              >
-                                <Typography variant="caption" sx={{ fontWeight: 800, color: '#fff' }}>
-                                  {game.releaseYear || 'TBA'}
-                                </Typography>
+                                </Box>
                               </Box>
-                            </Box>
 
-                            <Stack direction="row" spacing={1} alignItems="center">
-                              <Box
-                                sx={{
-                                  px: 1.2,
-                                  py: 0.75,
-                                  borderRadius: 999,
-                                  background: statusTone.background,
-                                }}
-                              >
-                                <Typography
-                                  variant="body2"
-                                  sx={{ fontWeight: 800, color: statusTone.color }}
+                              <Stack spacing={1} alignItems="flex-start">
+                                <Box
+                                  sx={{
+                                    px: 1.2,
+                                    py: 0.75,
+                                    borderRadius: 999,
+                                    background: statusTone.background,
+                                  }}
                                 >
-                                  {game.status}
-                                </Typography>
-                              </Box>
+                                  <Typography
+                                    variant="body2"
+                                    sx={{ fontWeight: 800, color: statusTone.color }}
+                                  >
+                                    {game.status}
+                                  </Typography>
+                                </Box>
 
-                              <Box
-                                sx={(theme) => ({
-                                  px: 1.2,
-                                  py: 0.75,
-                                  borderRadius: 999,
-                                  backgroundColor:
-                                    theme.palette.mode === 'light'
-                                      ? 'rgba(34, 27, 55, 0.08)'
-                                      : 'rgba(255, 255, 255, 0.12)',
-                                  border: `1px solid ${
-                                    theme.palette.mode === 'light'
-                                      ? 'rgba(34, 27, 55, 0.10)'
-                                      : 'rgba(255, 255, 255, 0.10)'
-                                  }`,
-                                })}
-                              >
-                                <Typography
-                                  variant="body2"
-                                  sx={{ color: 'text.secondary', fontWeight: 800 }}
+                                <Box
+                                  sx={(theme) => ({
+                                    px: 1.2,
+                                    py: 0.75,
+                                    borderRadius: 999,
+                                    backgroundColor:
+                                      theme.palette.mode === 'light'
+                                        ? 'rgba(34, 27, 55, 0.08)'
+                                        : 'rgba(255, 255, 255, 0.12)',
+                                    border: `1px solid ${
+                                      theme.palette.mode === 'light'
+                                        ? 'rgba(34, 27, 55, 0.10)'
+                                        : 'rgba(255, 255, 255, 0.10)'
+                                    }`,
+                                  })}
                                 >
-                                  {platformName}
-                                </Typography>
-                              </Box>
+                                  <Typography
+                                    variant="body2"
+                                    sx={{ color: 'text.secondary', fontWeight: 800 }}
+                                  >
+                                    {platformName}
+                                  </Typography>
+                                </Box>
+                              </Stack>
                             </Stack>
-                          </Stack>
-                        </Box>
-                      );
-                    })}
+                          </Box>
+                        );
+                      })}
+                    </Box>
                   </Box>
                 </Stack>
               ) : null}
