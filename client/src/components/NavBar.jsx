@@ -1,5 +1,7 @@
 import MenuRoundedIcon from '@mui/icons-material/MenuRounded';
 import LogoutRoundedIcon from '@mui/icons-material/LogoutRounded';
+import DarkModeRoundedIcon from '@mui/icons-material/DarkModeRounded';
+import LightModeRoundedIcon from '@mui/icons-material/LightModeRounded';
 import SportsEsportsRoundedIcon from '@mui/icons-material/SportsEsportsRounded';
 import {
   AppBar,
@@ -33,10 +35,12 @@ const navSurfaceStyles = (theme) => ({
   backdropFilter: 'blur(14px)',
 });
 
-const NavBar = ({ currentPage, navItems, onNavigate, onLogout }) => {
+const NavBar = ({ currentPage, mode, navItems, onNavigate, onLogout, onToggleMode }) => {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
   const [menuAnchor, setMenuAnchor] = useState(null);
+  const nextMode = mode === 'light' ? 'dark' : 'light';
+  const ThemeModeIcon = mode === 'light' ? DarkModeRoundedIcon : LightModeRoundedIcon;
 
   const handleOpenMenu = (event) => {
     setMenuAnchor(event.currentTarget);
@@ -54,6 +58,18 @@ const NavBar = ({ currentPage, navItems, onNavigate, onLogout }) => {
   const handleLogout = () => {
     onLogout();
     handleCloseMenu();
+  };
+
+  const toggleButtonStyles = {
+    minWidth: 0,
+    minHeight: 46,
+    borderRadius: '16px',
+    border: `1px solid ${
+      theme.palette.mode === 'light'
+        ? 'rgba(34, 27, 55, 0.10)'
+        : 'rgba(255, 255, 255, 0.10)'
+    }`,
+    color: 'text.primary',
   };
 
   return (
@@ -99,23 +115,24 @@ const NavBar = ({ currentPage, navItems, onNavigate, onLogout }) => {
 
         {isMobile ? (
           <>
-            <IconButton
-              color="inherit"
-              aria-label="Open navigation menu"
-              onClick={handleOpenMenu}
-              sx={{
-                width: 46,
-                height: 46,
-                borderRadius: '16px',
-                border: `1px solid ${
-                  theme.palette.mode === 'light'
-                    ? 'rgba(34, 27, 55, 0.10)'
-                    : 'rgba(255, 255, 255, 0.10)'
-                }`,
-              }}
-            >
-              <MenuRoundedIcon />
-            </IconButton>
+            <Stack direction="row" spacing={1} alignItems="center">
+              <IconButton
+                color="inherit"
+                aria-label={`Switch to ${nextMode} mode`}
+                onClick={onToggleMode}
+                sx={{ ...toggleButtonStyles, width: 46, height: 46 }}
+              >
+                <ThemeModeIcon />
+              </IconButton>
+              <IconButton
+                color="inherit"
+                aria-label="Open navigation menu"
+                onClick={handleOpenMenu}
+                sx={{ ...toggleButtonStyles, width: 46, height: 46 }}
+              >
+                <MenuRoundedIcon />
+              </IconButton>
+            </Stack>
             <Menu
               anchorEl={menuAnchor}
               open={Boolean(menuAnchor)}
@@ -166,6 +183,16 @@ const NavBar = ({ currentPage, navItems, onNavigate, onLogout }) => {
                 <Tab key={item.key} label={item.label} value={item.key} />
               ))}
             </Tabs>
+            <Button
+              variant="outlined"
+              color="inherit"
+              startIcon={<ThemeModeIcon />}
+              onClick={onToggleMode}
+              aria-label={`Switch to ${nextMode} mode`}
+              sx={toggleButtonStyles}
+            >
+              {nextMode === 'dark' ? 'Dark mode' : 'Light mode'}
+            </Button>
             <Button
               variant="contained"
               color="secondary"

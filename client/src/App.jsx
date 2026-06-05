@@ -119,9 +119,11 @@ const App = () => {
         <Box>
           <NavBar
             currentPage={currentPage}
+            mode={mode}
             navItems={navItems}
             onNavigate={handleNavigate}
             onLogout={handleLogout}
+            onToggleMode={handleToggleMode}
           />
           {renderCurrentPage()}
         </Box>
