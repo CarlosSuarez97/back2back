@@ -1066,9 +1066,11 @@ app.get('/api/dashboard/stats', authenticateToken, async (req, res) => {
           SELECT
             lg.id,
             lg.status,
+            lg.selected_platform,
             g.game_name,
             g.game_platforms,
-            g.game_genre
+            g.game_genre,
+            g.game_cover_url
           FROM library_game lg
           INNER JOIN user_library ul
             ON ul.library_id = lg.library_id
@@ -1077,13 +1079,31 @@ app.get('/api/dashboard/stats', authenticateToken, async (req, res) => {
         ),
         platform_counts AS (
           SELECT
-            platform_name,
+            selected_platform AS platform_name,
             COUNT(*)::INTEGER AS usage_count
-          FROM library_games lg
-          CROSS JOIN LATERAL unnest(lg.game_platforms) AS platform_name
-          GROUP BY platform_name
-          ORDER BY usage_count DESC, platform_name ASC
-          LIMIT 1
+          FROM library_games
+          WHERE selected_platform IS NOT NULL
+            AND TRIM(selected_platform) <> ''
+          GROUP BY selected_platform
+        ),
+        top_platform_count AS (
+          SELECT MAX(usage_count) AS usage_count
+          FROM platform_counts
+        ),
+        most_used_platforms AS (
+          SELECT COALESCE(
+            json_agg(
+              json_build_object(
+                'platformName', platform_counts.platform_name,
+                'gameCount', platform_counts.usage_count
+              )
+              ORDER BY platform_counts.platform_name ASC
+            ),
+            '[]'::json
+          ) AS most_used_platforms
+          FROM platform_counts
+          INNER JOIN top_platform_count
+            ON platform_counts.usage_count = top_platform_count.usage_count
         ),
         genre_counts AS (
           SELECT
@@ -1092,8 +1112,25 @@ app.get('/api/dashboard/stats', authenticateToken, async (req, res) => {
           FROM library_games lg
           CROSS JOIN LATERAL unnest(lg.game_genre) AS genre_name
           GROUP BY genre_name
-          ORDER BY usage_count DESC, genre_name ASC
-          LIMIT 1
+        ),
+        top_genre_count AS (
+          SELECT MAX(usage_count) AS usage_count
+          FROM genre_counts
+        ),
+        most_preferred_genres AS (
+          SELECT COALESCE(
+            json_agg(
+              json_build_object(
+                'genreName', genre_counts.genre_name,
+                'gameCount', genre_counts.usage_count
+              )
+              ORDER BY genre_counts.genre_name ASC
+            ),
+            '[]'::json
+          ) AS most_preferred_genres
+          FROM genre_counts
+          INNER JOIN top_genre_count
+            ON genre_counts.usage_count = top_genre_count.usage_count
         ),
         recent_games AS (
           SELECT COALESCE(
@@ -1101,7 +1138,8 @@ app.get('/api/dashboard/stats', authenticateToken, async (req, res) => {
               json_build_object(
                 'libraryGameId', recent_game.id,
                 'gameName', recent_game.game_name,
-                'status', recent_game.status
+                'selectedPlatform', recent_game.selected_platform,
+                'coverUrl', recent_game.game_cover_url
               )
               ORDER BY recent_game.id DESC
             ),
@@ -1111,7 +1149,8 @@ app.get('/api/dashboard/stats', authenticateToken, async (req, res) => {
             SELECT
               id,
               game_name,
-              status
+              selected_platform,
+              game_cover_url
             FROM library_games
             ORDER BY id DESC
             LIMIT 5
@@ -1122,8 +1161,20 @@ app.get('/api/dashboard/stats', authenticateToken, async (req, res) => {
           COUNT(*) FILTER (WHERE lg.status = 'Finished')::INTEGER AS finished_games,
           COUNT(*) FILTER (WHERE lg.status = 'Currently Playing')::INTEGER AS currently_playing,
           COUNT(*) FILTER (WHERE lg.status = 'Not Yet Started')::INTEGER AS not_started_yet,
-          (SELECT platform_name FROM platform_counts) AS most_used_platform,
-          (SELECT genre_name FROM genre_counts) AS most_preferred_genre,
+          (
+            SELECT platform_name
+            FROM platform_counts
+            ORDER BY usage_count DESC, platform_name ASC
+            LIMIT 1
+          ) AS most_used_platform,
+          (SELECT most_used_platforms FROM most_used_platforms) AS most_used_platforms,
+          (
+            SELECT genre_name
+            FROM genre_counts
+            ORDER BY usage_count DESC, genre_name ASC
+            LIMIT 1
+          ) AS most_preferred_genre,
+          (SELECT most_preferred_genres FROM most_preferred_genres) AS most_preferred_genres,
           (SELECT recent_games FROM recent_games) AS recent_games
         FROM user_library ul
         LEFT JOIN library_games lg
@@ -1140,7 +1191,9 @@ app.get('/api/dashboard/stats', authenticateToken, async (req, res) => {
       currentlyPlaying: stats?.currently_playing ?? 0,
       notStartedYet: stats?.not_started_yet ?? 0,
       mostUsedPlatform: stats?.most_used_platform ?? null,
+      mostUsedPlatforms: stats?.most_used_platforms ?? [],
       mostPreferredGenre: stats?.most_preferred_genre ?? null,
+      mostPreferredGenres: stats?.most_preferred_genres ?? [],
       recentGames: stats?.recent_games ?? [],
     });
   } catch (error) {

@@ -56,6 +56,17 @@ const statCards = [
   },
 ];
 
+const buildCoverGradient = (index) => {
+  const gradients = [
+    'linear-gradient(160deg, rgba(130, 102, 237, 0.96), rgba(83, 197, 219, 0.88))',
+    'linear-gradient(160deg, rgba(255, 145, 77, 0.94), rgba(242, 96, 145, 0.88))',
+    'linear-gradient(160deg, rgba(103, 175, 108, 0.94), rgba(65, 132, 175, 0.88))',
+    'linear-gradient(160deg, rgba(69, 57, 121, 0.96), rgba(167, 148, 242, 0.88))',
+  ];
+
+  return gradients[index % gradients.length];
+};
+
 const MainPage = ({ user }) => {
   const [dashboardStats, setDashboardStats] = useState({
     totalGames: 0,
@@ -63,7 +74,9 @@ const MainPage = ({ user }) => {
     currentlyPlaying: 0,
     notStartedYet: 0,
     mostUsedPlatform: null,
+    mostUsedPlatforms: [],
     mostPreferredGenre: null,
+    mostPreferredGenres: [],
     recentGames: [],
   });
   const [isLoadingStats, setIsLoadingStats] = useState(true);
@@ -103,7 +116,13 @@ const MainPage = ({ user }) => {
           currentlyPlaying: responseData.currentlyPlaying ?? 0,
           notStartedYet: responseData.notStartedYet ?? 0,
           mostUsedPlatform: responseData.mostUsedPlatform ?? null,
+          mostUsedPlatforms: Array.isArray(responseData.mostUsedPlatforms)
+            ? responseData.mostUsedPlatforms
+            : [],
           mostPreferredGenre: responseData.mostPreferredGenre ?? null,
+          mostPreferredGenres: Array.isArray(responseData.mostPreferredGenres)
+            ? responseData.mostPreferredGenres
+            : [],
           recentGames: responseData.recentGames ?? [],
         });
       } catch (error) {
@@ -184,23 +203,80 @@ const MainPage = ({ user }) => {
                     </Typography>
                   ) : null}
                   {!isLoadingStats && !statsError && dashboardStats.recentGames.length > 0 ? (
-                    <Stack spacing={1.25}>
-                      {dashboardStats.recentGames.map((game) => (
+                    <Box
+                      sx={{
+                        display: 'grid',
+                        gridTemplateColumns: {
+                          xs: 'repeat(2, minmax(0, 1fr))',
+                          sm: 'repeat(3, minmax(0, 1fr))',
+                          md: 'repeat(2, minmax(0, 1fr))',
+                        },
+                        gap: 1.5,
+                      }}
+                    >
+                      {dashboardStats.recentGames.map((game, index) => (
                         <Box
                           key={game.libraryGameId}
-                          sx={{
-                            p: 1.25,
-                            borderRadius: 3,
-                            backgroundColor: 'action.hover',
-                          }}
+                          sx={(theme) => ({
+                            ...surfaceStyles(theme),
+                            overflow: 'hidden',
+                            borderRadius: 4,
+                            backgroundColor:
+                              theme.palette.mode === 'light'
+                                ? 'rgba(255, 252, 245, 0.76)'
+                                : 'rgba(29, 24, 46, 0.76)',
+                          })}
                         >
-                          <Typography sx={{ fontWeight: 700 }}>{game.gameName}</Typography>
-                          <Typography color="text.secondary" variant="body2" sx={{ mt: 0.5 }}>
-                            Status: {game.status}
-                          </Typography>
+                          <Box
+                            sx={{
+                              aspectRatio: '3 / 4',
+                              background: buildCoverGradient(index),
+                            }}
+                          >
+                            {game.coverUrl ? (
+                              <Box
+                                component="img"
+                                src={game.coverUrl}
+                                alt={`${game.gameName} box art thumbnail`}
+                                sx={{
+                                  width: '100%',
+                                  height: '100%',
+                                  display: 'block',
+                                  objectFit: 'cover',
+                                }}
+                              />
+                            ) : (
+                              <Stack
+                                alignItems="center"
+                                justifyContent="center"
+                                sx={{
+                                  height: '100%',
+                                  p: 1.5,
+                                  color: '#fff',
+                                  textAlign: 'center',
+                                }}
+                              >
+                                <SportsEsportsRoundedIcon />
+                                <Typography variant="caption" sx={{ mt: 1, fontWeight: 800 }}>
+                                  No boxart
+                                </Typography>
+                              </Stack>
+                            )}
+                          </Box>
+                          <Box sx={{ p: 1.25 }}>
+                            <Typography
+                              variant="body2"
+                              sx={{
+                                color: 'text.secondary',
+                                fontWeight: 800,
+                              }}
+                            >
+                              {game.selectedPlatform || 'Platform unavailable'}
+                            </Typography>
+                          </Box>
                         </Box>
                       ))}
-                    </Stack>
+                    </Box>
                   ) : null}
                 </Stack>
               </Paper>
@@ -288,14 +364,43 @@ const MainPage = ({ user }) => {
                     <Typography variant="h6" sx={{ fontWeight: 800 }}>
                       Most used platform
                     </Typography>
-                    <Typography variant="h5" sx={{ fontWeight: 800 }}>
-                      {isLoadingStats ? '--' : dashboardStats.mostUsedPlatform || 'No platform data yet'}
-                    </Typography>
-                    {!isLoadingStats && !statsError ? (
-                      <Typography color="text.secondary">
-                        This is the platform that appears most often across the games in the user&apos;s
-                        library.
+                    {isLoadingStats ? (
+                      <Typography variant="h5" sx={{ fontWeight: 800 }}>
+                        --
                       </Typography>
+                    ) : null}
+                    {!isLoadingStats && !statsError ? (
+                      dashboardStats.mostUsedPlatforms.length === 0 ? (
+                        <Typography variant="h5" sx={{ fontWeight: 800 }}>
+                          No platform data yet
+                        </Typography>
+                      ) : null
+                    ) : null}
+                    {!isLoadingStats && !statsError && dashboardStats.mostUsedPlatforms.length === 1 ? (
+                      <Typography color="text.secondary">
+                        Based on the {dashboardStats.totalGames} titles in your collection, your most
+                        used system is {dashboardStats.mostUsedPlatforms[0].platformName}, with{' '}
+                        {dashboardStats.mostUsedPlatforms[0].gameCount} titles.
+                      </Typography>
+                    ) : null}
+                    {!isLoadingStats && !statsError && dashboardStats.mostUsedPlatforms.length > 1 ? (
+                      <Stack spacing={1}>
+                        <Typography color="text.secondary">
+                          Based on the {dashboardStats.totalGames} games in your collection, your most
+                          used platforms are:
+                        </Typography>
+                        <Stack component="ul" spacing={0.5} sx={{ pl: 2.5, m: 0 }}>
+                          {dashboardStats.mostUsedPlatforms.map((platform) => (
+                            <Typography
+                              key={platform.platformName}
+                              component="li"
+                              color="text.secondary"
+                            >
+                              {platform.platformName} with {platform.gameCount} titles;
+                            </Typography>
+                          ))}
+                        </Stack>
+                      </Stack>
                     ) : null}
                     {statsError ? (
                       <Typography color="error.light">{statsError}</Typography>
@@ -315,14 +420,43 @@ const MainPage = ({ user }) => {
                     <Typography variant="h6" sx={{ fontWeight: 800 }}>
                       Most preferred genre
                     </Typography>
-                    <Typography variant="h5" sx={{ fontWeight: 800 }}>
-                      {isLoadingStats ? '--' : dashboardStats.mostPreferredGenre || 'No genre data yet'}
-                    </Typography>
-                    {!isLoadingStats && !statsError ? (
-                      <Typography color="text.secondary">
-                        This is the genre that appears most often across the games in the user&apos;s
-                        library.
+                    {isLoadingStats ? (
+                      <Typography variant="h5" sx={{ fontWeight: 800 }}>
+                        --
                       </Typography>
+                    ) : null}
+                    {!isLoadingStats && !statsError ? (
+                      dashboardStats.mostPreferredGenres.length === 0 ? (
+                        <Typography variant="h5" sx={{ fontWeight: 800 }}>
+                          No genre data yet
+                        </Typography>
+                      ) : null
+                    ) : null}
+                    {!isLoadingStats && !statsError && dashboardStats.mostPreferredGenres.length === 1 ? (
+                      <Typography color="text.secondary">
+                        Based on the {dashboardStats.totalGames} titles in your collection, your most
+                        preferred genre is {dashboardStats.mostPreferredGenres[0].genreName}, with{' '}
+                        {dashboardStats.mostPreferredGenres[0].gameCount} titles.
+                      </Typography>
+                    ) : null}
+                    {!isLoadingStats && !statsError && dashboardStats.mostPreferredGenres.length > 1 ? (
+                      <Stack spacing={1}>
+                        <Typography color="text.secondary">
+                          Based on the {dashboardStats.totalGames} games in your collection, your most
+                          preferred genres are:
+                        </Typography>
+                        <Stack component="ul" spacing={0.5} sx={{ pl: 2.5, m: 0 }}>
+                          {dashboardStats.mostPreferredGenres.map((genre) => (
+                            <Typography
+                              key={genre.genreName}
+                              component="li"
+                              color="text.secondary"
+                            >
+                              {genre.genreName} with {genre.gameCount} titles;
+                            </Typography>
+                          ))}
+                        </Stack>
+                      </Stack>
                     ) : null}
                     {statsError ? (
                       <Typography color="error.light">{statsError}</Typography>
