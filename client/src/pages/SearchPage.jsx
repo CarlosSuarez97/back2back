@@ -7,6 +7,7 @@ import {
   CircularProgress,
   Container,
   InputAdornment,
+  MenuItem,
   Paper,
   Snackbar,
   Stack,
@@ -15,7 +16,7 @@ import {
   useMediaQuery,
   useTheme,
 } from '@mui/material';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import AddToLibraryModal from '../components/AddToLibraryModal';
 import PreviewModal from '../components/PreviewModal';
 
@@ -50,7 +51,7 @@ const sectionCardStyles = (theme) => ({
 const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
 const searchDebounceMs = 350;
 const searchPanelHeight = {
-  md: 164,
+  md: 286,
 };
 const resultsViewportHeight = {
   xs: 540,
@@ -59,6 +60,40 @@ const resultsViewportHeight = {
 const desktopColumnGap = 16;
 const desktopPreviewHeight =
   searchPanelHeight.md + desktopColumnGap + resultsViewportHeight.md;
+const filterAllValue = 'all';
+const sortOptions = {
+  alphabetical: 'alphabetical',
+  reverseAlphabetical: 'reverseAlphabetical',
+  releaseDate: 'releaseDate',
+  reverseReleaseDate: 'reverseReleaseDate',
+};
+
+const getUniqueSortedOptions = (games, fieldName) =>
+  [...new Set(
+    games.flatMap((game) => (Array.isArray(game[fieldName]) ? game[fieldName] : [])),
+  )].sort((firstOption, secondOption) => firstOption.localeCompare(secondOption));
+
+const compareReleaseYears = (firstGame, secondGame, direction = 'ascending') => {
+  const firstYear = Number.isFinite(firstGame.releaseYear) ? firstGame.releaseYear : null;
+  const secondYear = Number.isFinite(secondGame.releaseYear) ? secondGame.releaseYear : null;
+
+  if (firstYear === null && secondYear === null) {
+    return firstGame.title.localeCompare(secondGame.title);
+  }
+
+  if (firstYear === null) {
+    return 1;
+  }
+
+  if (secondYear === null) {
+    return -1;
+  }
+
+  const yearDifference =
+    direction === 'descending' ? secondYear - firstYear : firstYear - secondYear;
+
+  return yearDifference || firstGame.title.localeCompare(secondGame.title);
+};
 
 const SearchPage = () => {
   const theme = useTheme();
@@ -66,6 +101,9 @@ const SearchPage = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [selectedGameId, setSelectedGameId] = useState(null);
+  const [selectedPlatformFilter, setSelectedPlatformFilter] = useState(filterAllValue);
+  const [selectedGenreFilter, setSelectedGenreFilter] = useState(filterAllValue);
+  const [sortOption, setSortOption] = useState(sortOptions.alphabetical);
   const [isSearching, setIsSearching] = useState(false);
   const [searchError, setSearchError] = useState('');
   const [isPreviewModalOpen, setIsPreviewModalOpen] = useState(false);
@@ -157,6 +195,74 @@ const SearchPage = () => {
     }
   }, [isMobile]);
 
+  const platformOptions = useMemo(
+    () => getUniqueSortedOptions(searchResults, 'platforms'),
+    [searchResults],
+  );
+
+  const genreOptions = useMemo(
+    () => getUniqueSortedOptions(searchResults, 'genres'),
+    [searchResults],
+  );
+
+  const visibleSearchResults = useMemo(() => {
+    const filteredResults = searchResults.filter((game) => {
+      const matchesPlatform =
+        selectedPlatformFilter === filterAllValue
+        || game.platforms?.includes(selectedPlatformFilter);
+      const matchesGenre =
+        selectedGenreFilter === filterAllValue
+        || game.genres?.includes(selectedGenreFilter);
+
+      return matchesPlatform && matchesGenre;
+    });
+
+    return [...filteredResults].sort((firstGame, secondGame) => {
+      if (sortOption === sortOptions.reverseAlphabetical) {
+        return secondGame.title.localeCompare(firstGame.title);
+      }
+
+      if (sortOption === sortOptions.releaseDate) {
+        return compareReleaseYears(firstGame, secondGame);
+      }
+
+      if (sortOption === sortOptions.reverseReleaseDate) {
+        return compareReleaseYears(firstGame, secondGame, 'descending');
+      }
+
+      return firstGame.title.localeCompare(secondGame.title);
+    });
+  }, [searchResults, selectedGenreFilter, selectedPlatformFilter, sortOption]);
+
+  useEffect(() => {
+    if (
+      selectedPlatformFilter !== filterAllValue
+      && !platformOptions.includes(selectedPlatformFilter)
+    ) {
+      setSelectedPlatformFilter(filterAllValue);
+    }
+  }, [platformOptions, selectedPlatformFilter]);
+
+  useEffect(() => {
+    if (selectedGenreFilter !== filterAllValue && !genreOptions.includes(selectedGenreFilter)) {
+      setSelectedGenreFilter(filterAllValue);
+    }
+  }, [genreOptions, selectedGenreFilter]);
+
+  useEffect(() => {
+    setSelectedGameId((currentSelectedGameId) => {
+      const matchingSelectedGame = visibleSearchResults.find(
+        (game) => game.igdbGameId === currentSelectedGameId,
+      );
+
+      if (matchingSelectedGame) {
+        return matchingSelectedGame.igdbGameId;
+      }
+
+      return visibleSearchResults[0]?.igdbGameId ?? null;
+    });
+  }, [visibleSearchResults]);
+
   useEffect(() => {
     setSelectedPlatform(selectedGame?.platforms?.[0] || '');
     setSelectedStatus('Not Yet Started');
@@ -164,11 +270,17 @@ const SearchPage = () => {
   }, [selectedGameId]);
 
   const selectedGame =
-    searchResults.find((game) => game.igdbGameId === selectedGameId) || null;
+    visibleSearchResults.find((game) => game.igdbGameId === selectedGameId) || null;
 
   const showIdleState = !searchQuery.trim();
   const showEmptyState =
     searchQuery.trim() && !isSearching && !searchError && searchResults.length === 0;
+  const showFilteredEmptyState =
+    searchQuery.trim()
+    && !isSearching
+    && !searchError
+    && searchResults.length > 0
+    && visibleSearchResults.length === 0;
 
   const handleSelectGame = (gameId) => {
     setSelectedGameId(gameId);
@@ -334,7 +446,63 @@ const SearchPage = () => {
                         ),
                       }}
                     />
-                    
+                    <Box
+                      sx={{
+                        display: 'grid',
+                        gridTemplateColumns: { xs: '1fr', md: 'repeat(3, minmax(0, 1fr))' },
+                        gap: 1.25,
+                      }}
+                    >
+                      <TextField
+                        select
+                        fullWidth
+                        label="Platform"
+                        value={selectedPlatformFilter}
+                        onChange={(event) => setSelectedPlatformFilter(event.target.value)}
+                        disabled={searchResults.length === 0}
+                      >
+                        <MenuItem value={filterAllValue}>All platforms</MenuItem>
+                        {platformOptions.map((platform) => (
+                          <MenuItem key={platform} value={platform}>
+                            {platform}
+                          </MenuItem>
+                        ))}
+                      </TextField>
+
+                      <TextField
+                        select
+                        fullWidth
+                        label="Genre"
+                        value={selectedGenreFilter}
+                        onChange={(event) => setSelectedGenreFilter(event.target.value)}
+                        disabled={searchResults.length === 0}
+                      >
+                        <MenuItem value={filterAllValue}>All genres</MenuItem>
+                        {genreOptions.map((genre) => (
+                          <MenuItem key={genre} value={genre}>
+                            {genre}
+                          </MenuItem>
+                        ))}
+                      </TextField>
+
+                      <TextField
+                        select
+                        fullWidth
+                        label="Sort"
+                        value={sortOption}
+                        onChange={(event) => setSortOption(event.target.value)}
+                        disabled={searchResults.length === 0}
+                      >
+                        <MenuItem value={sortOptions.alphabetical}>Alphabetical</MenuItem>
+                        <MenuItem value={sortOptions.reverseAlphabetical}>
+                          Reverse alphabetical
+                        </MenuItem>
+                        <MenuItem value={sortOptions.releaseDate}>Release date</MenuItem>
+                        <MenuItem value={sortOptions.reverseReleaseDate}>
+                          Reverse release date
+                        </MenuItem>
+                      </TextField>
+                    </Box>
                   </Stack>
                 </Paper>
 
@@ -387,7 +555,15 @@ const SearchPage = () => {
                       </Stack>
                     ) : null}
 
-                    {!isSearching && !searchError && searchResults.length > 0 ? (
+                    {showFilteredEmptyState ? (
+                      <Stack justifyContent="center" sx={{ flex: 1, minHeight: 220 }}>
+                        <Typography color="text.secondary">
+                          No games match the selected filters.
+                        </Typography>
+                      </Stack>
+                    ) : null}
+
+                    {!isSearching && !searchError && visibleSearchResults.length > 0 ? (
                       <Stack
                         spacing={1.25}
                         sx={{
@@ -401,7 +577,7 @@ const SearchPage = () => {
                           pr: 0.5,
                         }}
                       >
-                        {searchResults.map((game) => {
+                        {visibleSearchResults.map((game) => {
                           const isSelected = game.igdbGameId === selectedGameId;
 
                           return (
