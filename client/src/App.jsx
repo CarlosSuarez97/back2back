@@ -75,6 +75,10 @@ const App = () => {
     setCurrentPage('home');
   };
 
+  const handleProfileUpdated = (user) => {
+    setCurrentUser(user);
+  };
+
   const handleNavigate = (pageKey) => {
     setCurrentPage(pageKey);
   };
@@ -109,7 +113,12 @@ const App = () => {
       return <GameLibrary />;
     }
 
-    return <ProfilePage />;
+    return (
+      <ProfilePage
+        onProfileDeleted={handleLogout}
+        onProfileUpdated={handleProfileUpdated}
+      />
+    );
   };
 
   return (

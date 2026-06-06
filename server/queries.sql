@@ -19,7 +19,8 @@ CREATE TABLE userInfo (
     user_first_name VARCHAR(100) NOT NULL,
     user_last_name VARCHAR(100) NOT NULL,
     user_email VARCHAR(255) NOT NULL UNIQUE,
-    user_password TEXT NOT NULL
+    user_password TEXT NOT NULL,
+    user_joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE game_library (
@@ -57,6 +58,7 @@ CREATE TABLE library_game (
     game_id INTEGER NOT NULL,
     status game_status NOT NULL DEFAULT 'Not Yet Started',
     selected_platform TEXT,
+    added_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 
     CONSTRAINT fk_library_game_library
         FOREIGN KEY (library_id)

@@ -128,6 +128,40 @@ const validateLoginInput = ({ email, password }) => {
   return null;
 };
 
+const validateProfileInput = ({
+  firstName,
+  lastName,
+  email,
+  password = '',
+  confirmPassword = '',
+}) => {
+  if (!firstName?.trim()) {
+    return 'First name is required.';
+  }
+
+  if (!lastName?.trim()) {
+    return 'Last name is required.';
+  }
+
+  if (!email?.trim()) {
+    return 'Email address is required.';
+  }
+
+  if (!emailPattern.test(normalizeEmail(email))) {
+    return 'Please enter a valid email address.';
+  }
+
+  if ((password || confirmPassword) && password.length < 8) {
+    return 'Password must be at least 8 characters long.';
+  }
+
+  if (password !== confirmPassword) {
+    return 'Passwords do not match.';
+  }
+
+  return null;
+};
+
 const authenticateToken = (req, res, next) => {
   const authHeader = req.headers.authorization;
   const token = authHeader?.startsWith('Bearer ')
@@ -358,6 +392,11 @@ const getOrCreateUserLibrary = async (client, userId) => {
 
 const ensureLibraryDisplayColumns = async () => {
   await pool.query(`
+    ALTER TABLE userInfo
+    ADD COLUMN IF NOT EXISTS user_joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  `);
+
+  await pool.query(`
     ALTER TABLE game
     ADD COLUMN IF NOT EXISTS game_cover_url TEXT
   `);
@@ -370,6 +409,11 @@ const ensureLibraryDisplayColumns = async () => {
   await pool.query(`
     ALTER TABLE library_game
     ADD COLUMN IF NOT EXISTS selected_platform TEXT
+  `);
+
+  await pool.query(`
+    ALTER TABLE library_game
+    ADD COLUMN IF NOT EXISTS added_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   `);
 };
 
@@ -709,6 +753,197 @@ app.post('/api/auth/login', async (req, res) => {
 
     return res.status(500).json({
       message: 'Something went wrong while logging in.',
+    });
+  }
+});
+
+app.get('/api/profile', authenticateToken, async (req, res) => {
+  try {
+    const profileResult = await pool.query(
+      `
+        SELECT
+          u.user_id,
+          u.user_first_name,
+          u.user_last_name,
+          u.user_email,
+          u.user_joined_at,
+          MAX(lg.added_at) AS last_game_added_at
+        FROM userInfo u
+        LEFT JOIN game_library gl
+          ON gl.user_id = u.user_id
+        LEFT JOIN library_game lg
+          ON lg.library_id = gl.library_id
+        WHERE u.user_id = $1
+        GROUP BY
+          u.user_id,
+          u.user_first_name,
+          u.user_last_name,
+          u.user_email,
+          u.user_joined_at
+      `,
+      [req.user.userId],
+    );
+
+    const profile = profileResult.rows[0];
+
+    if (!profile) {
+      return res.status(404).json({
+        message: 'Profile was not found.',
+      });
+    }
+
+    return res.status(200).json({
+      profile: {
+        userId: profile.user_id,
+        firstName: profile.user_first_name,
+        lastName: profile.user_last_name,
+        email: profile.user_email,
+        joinedAt: profile.user_joined_at,
+        lastGameAddedAt: profile.last_game_added_at,
+      },
+    });
+  } catch (error) {
+    console.error('Profile fetch error:', error.message);
+
+    return res.status(500).json({
+      message: 'Something went wrong while loading your profile.',
+    });
+  }
+});
+
+app.patch('/api/profile', authenticateToken, async (req, res) => {
+  const {
+    firstName,
+    lastName,
+    email,
+    password = '',
+    confirmPassword = '',
+  } = req.body;
+
+  const validationError = validateProfileInput({
+    firstName,
+    lastName,
+    email,
+    password,
+    confirmPassword,
+  });
+
+  if (validationError) {
+    return res.status(400).json({
+      message: validationError,
+    });
+  }
+
+  const normalizedEmail = normalizeEmail(email);
+
+  try {
+    const existingUserResult = await pool.query(
+      `
+        SELECT user_id
+        FROM userInfo
+        WHERE user_email = $1
+          AND user_id <> $2
+      `,
+      [normalizedEmail, req.user.userId],
+    );
+
+    if (existingUserResult.rows.length > 0) {
+      return res.status(409).json({
+        message: 'An account with that email already exists.',
+      });
+    }
+
+    const nextPasswordHash = password
+      ? await bcrypt.hash(password, saltRounds)
+      : null;
+    const updatedUserResult = await pool.query(
+      `
+        UPDATE userInfo
+        SET
+          user_first_name = $2,
+          user_last_name = $3,
+          user_email = $4,
+          user_password = COALESCE($5::text, user_password)
+        WHERE user_id = $1
+        RETURNING user_id, user_first_name, user_last_name, user_email
+      `,
+      [
+        req.user.userId,
+        firstName.trim(),
+        lastName.trim(),
+        normalizedEmail,
+        nextPasswordHash,
+      ],
+    );
+
+    const updatedUser = updatedUserResult.rows[0];
+    const token = createAuthToken(updatedUser);
+
+    return res.status(200).json({
+      message: 'Profile updated.',
+      token,
+      user: buildSafeUser(updatedUser),
+    });
+  } catch (error) {
+    console.error('Profile update error:', error.message);
+
+    return res.status(500).json({
+      message: 'Something went wrong while updating your profile.',
+    });
+  }
+});
+
+app.delete('/api/profile', authenticateToken, async (req, res) => {
+  const { password } = req.body;
+
+  if (!password) {
+    return res.status(400).json({
+      message: 'Password is required.',
+    });
+  }
+
+  try {
+    const userResult = await pool.query(
+      `
+        SELECT user_id, user_password
+        FROM userInfo
+        WHERE user_id = $1
+      `,
+      [req.user.userId],
+    );
+
+    const user = userResult.rows[0];
+
+    if (!user) {
+      return res.status(404).json({
+        message: 'Profile was not found.',
+      });
+    }
+
+    const isPasswordValid = await bcrypt.compare(password, user.user_password);
+
+    if (!isPasswordValid) {
+      return res.status(401).json({
+        message: 'Password is incorrect.',
+      });
+    }
+
+    await pool.query(
+      `
+        DELETE FROM userInfo
+        WHERE user_id = $1
+      `,
+      [req.user.userId],
+    );
+
+    return res.status(200).json({
+      message: 'Profile deleted.',
+    });
+  } catch (error) {
+    console.error('Profile delete error:', error.message);
+
+    return res.status(500).json({
+      message: 'Something went wrong while deleting your profile.',
     });
   }
 });
