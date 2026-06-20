@@ -34,19 +34,6 @@ const surfaceStyles = (theme) => ({
       : '0 22px 60px rgba(5, 0, 20, 0.34)',
 });
 
-const profilePanels = [
-  {
-    title: 'Preferences placeholder',
-    description:
-      'Theme choices, account preferences, and future user settings will live in this section after the settings flow is wired in.',
-  },
-  {
-    title: 'Activity summary placeholder',
-    description:
-      'Gameplay habits, totals, and other player-facing insights will show here once profile analytics are available.',
-  },
-];
-
 const formatProfileDate = (dateValue) => {
   if (!dateValue) {
     return 'No games added yet';
@@ -360,38 +347,6 @@ const ProfilePage = ({ onProfileDeleted, onProfileUpdated, onSessionExpired }) =
               </Box>
             </Stack>
           </Paper>
-
-          <Box
-            sx={{
-              display: 'grid',
-              gridTemplateColumns: {
-                xs: '1fr',
-                md: 'repeat(2, minmax(0, 1fr))',
-                xl: 'repeat(3, minmax(0, 1fr))',
-              },
-              gap: 2,
-            }}
-          >
-            {profilePanels.map((panel) => (
-              <Paper
-                key={panel.title}
-                elevation={0}
-                sx={(theme) => ({
-                  ...surfaceStyles(theme),
-                  p: { xs: 2.5, sm: 3 },
-                  borderRadius: 6,
-                  minHeight: { xs: 'auto', xl: 220 },
-                })}
-              >
-                <Stack spacing={1.5}>
-                  <Typography variant="h6" sx={{ fontWeight: 800 }}>
-                    {panel.title}
-                  </Typography>
-                  <Typography color="text.secondary">{panel.description}</Typography>
-                </Stack>
-              </Paper>
-            ))}
-          </Box>
         </Stack>
       </Container>
 
