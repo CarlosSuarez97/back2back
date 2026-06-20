@@ -95,7 +95,7 @@ const compareReleaseYears = (firstGame, secondGame, direction = 'ascending') => 
   return yearDifference || firstGame.title.localeCompare(secondGame.title);
 };
 
-const SearchPage = () => {
+const SearchPage = ({ onSessionExpired }) => {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
   const [searchQuery, setSearchQuery] = useState('');
@@ -318,6 +318,7 @@ const SearchPage = () => {
     const token = window.localStorage.getItem('back2back-token');
 
     if (!token) {
+      onSessionExpired?.();
       setAddToLibraryError('Please log in again to add games to your library.');
       return;
     }
@@ -349,6 +350,11 @@ const SearchPage = () => {
       const responseData = await response.json();
 
       if (!response.ok) {
+        if (response.status === 401 || response.status === 403) {
+          onSessionExpired?.();
+          return;
+        }
+
         throw new Error(responseData.message || 'Unable to add this game to your library.');
       }
 

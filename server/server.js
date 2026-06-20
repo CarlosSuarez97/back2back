@@ -757,6 +757,37 @@ app.post('/api/auth/login', async (req, res) => {
   }
 });
 
+app.get('/api/auth/session', authenticateToken, async (req, res) => {
+  try {
+    const userResult = await pool.query(
+      `
+        SELECT user_id, user_first_name, user_last_name, user_email
+        FROM userInfo
+        WHERE user_id = $1
+      `,
+      [req.user.userId],
+    );
+
+    const user = userResult.rows[0];
+
+    if (!user) {
+      return res.status(404).json({
+        message: 'User session was not found.',
+      });
+    }
+
+    return res.status(200).json({
+      user: buildSafeUser(user),
+    });
+  } catch (error) {
+    console.error('Session validation error:', error.message);
+
+    return res.status(500).json({
+      message: 'Something went wrong while validating your session.',
+    });
+  }
+});
+
 app.get('/api/profile', authenticateToken, async (req, res) => {
   try {
     const profileResult = await pool.query(

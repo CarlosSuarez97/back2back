@@ -95,7 +95,7 @@ const buildCoverGradient = (index) => {
   return gradients[index % gradients.length];
 };
 
-const GameLibrary = () => {
+const GameLibrary = ({ onSessionExpired }) => {
   const theme = useTheme();
   const isDesktop = useMediaQuery(theme.breakpoints.up('md'));
   const [searchQuery, setSearchQuery] = useState('');
@@ -119,6 +119,7 @@ const GameLibrary = () => {
     const token = window.localStorage.getItem('back2back-token');
 
     if (!token) {
+      onSessionExpired?.();
       setIsLoadingLibrary(false);
       setLibraryError('Please log in again to load your library.');
       return;
@@ -137,6 +138,11 @@ const GameLibrary = () => {
       const responseData = await response.json();
 
       if (!response.ok) {
+        if (response.status === 401 || response.status === 403) {
+          onSessionExpired?.();
+          return;
+        }
+
         throw new Error(responseData.message || 'Unable to load your library.');
       }
 
@@ -262,6 +268,7 @@ const GameLibrary = () => {
     const token = window.localStorage.getItem('back2back-token');
 
     if (!token) {
+      onSessionExpired?.();
       setEditGameError('Please log in again to update this game.');
       return;
     }
@@ -285,6 +292,11 @@ const GameLibrary = () => {
       const responseData = await response.json();
 
       if (!response.ok) {
+        if (response.status === 401 || response.status === 403) {
+          onSessionExpired?.();
+          return;
+        }
+
         throw new Error(responseData.message || 'Unable to update this game.');
       }
 
@@ -311,6 +323,7 @@ const GameLibrary = () => {
     const token = window.localStorage.getItem('back2back-token');
 
     if (!token) {
+      onSessionExpired?.();
       setEditGameError('Please log in again to delete this game.');
       return;
     }
@@ -329,6 +342,11 @@ const GameLibrary = () => {
       const responseData = await response.json();
 
       if (!response.ok) {
+        if (response.status === 401 || response.status === 403) {
+          onSessionExpired?.();
+          return;
+        }
+
         throw new Error(responseData.message || 'Unable to delete this game.');
       }
 
@@ -700,7 +718,7 @@ const GameLibrary = () => {
                           md: 'repeat(4, minmax(0, 1fr))',
                         },
                         gap: 2,
-                        alignItems: 'start',
+                        alignItems: 'stretch',
                         animation:
                           carouselDirection > 0
                             ? 'slideInFromRight 260ms ease both'
@@ -745,7 +763,10 @@ const GameLibrary = () => {
                               ...surfaceStyles(theme),
                               width: '100%',
                               maxWidth: { xs: 360, md: 240 },
+                              height: '100%',
                               justifySelf: 'center',
+                              display: 'flex',
+                              flexDirection: 'column',
                               p: 0.75,
                               borderRadius: 5,
                               overflow: 'hidden',
@@ -770,7 +791,7 @@ const GameLibrary = () => {
                               },
                             })}
                           >
-                            <Stack spacing={1.25}>
+                            <Stack spacing={1.25} sx={{ height: '100%' }}>
                               <Box
                                 sx={{
                                   position: 'relative',
@@ -828,7 +849,7 @@ const GameLibrary = () => {
                                 </Box>
                               </Box>
 
-                              <Stack spacing={1} alignItems="flex-start">
+                              <Stack spacing={1} alignItems="flex-start" sx={{ flexGrow: 1 }}>
                                 <Box
                                   sx={{
                                     px: 1.2,
@@ -839,7 +860,12 @@ const GameLibrary = () => {
                                 >
                                   <Typography
                                     variant="body2"
-                                    sx={{ fontWeight: 800, color: statusTone.color }}
+                                    sx={{
+                                      fontSize: { xs: '0.875rem', md: '0.78rem' },
+                                      fontWeight: 800,
+                                      color: statusTone.color,
+                                      lineHeight: 1.25,
+                                    }}
                                   >
                                     {game.status}
                                   </Typography>
@@ -859,11 +885,21 @@ const GameLibrary = () => {
                                         ? 'rgba(34, 27, 55, 0.10)'
                                         : 'rgba(255, 255, 255, 0.10)'
                                     }`,
+                                    maxWidth: '100%',
                                   })}
                                 >
                                   <Typography
                                     variant="body2"
-                                    sx={{ color: 'text.secondary', fontWeight: 800 }}
+                                    sx={{
+                                      color: 'text.secondary',
+                                      display: '-webkit-box',
+                                      fontSize: { xs: '0.875rem', md: '0.78rem' },
+                                      fontWeight: 800,
+                                      lineHeight: 1.25,
+                                      overflow: 'hidden',
+                                      WebkitBoxOrient: 'vertical',
+                                      WebkitLineClamp: 2,
+                                    }}
                                   >
                                     {platformName}
                                   </Typography>

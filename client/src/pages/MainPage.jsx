@@ -67,7 +67,7 @@ const buildCoverGradient = (index) => {
   return gradients[index % gradients.length];
 };
 
-const MainPage = ({ user }) => {
+const MainPage = ({ user, onSessionExpired }) => {
   const [dashboardStats, setDashboardStats] = useState({
     totalGames: 0,
     finishedGames: 0,
@@ -88,6 +88,7 @@ const MainPage = ({ user }) => {
     const token = window.localStorage.getItem('back2back-token');
 
     if (!token) {
+      onSessionExpired?.();
       setIsLoadingStats(false);
       setStatsError('Please log in again to load your dashboard.');
       return;
@@ -107,6 +108,11 @@ const MainPage = ({ user }) => {
         const responseData = await response.json();
 
         if (!response.ok) {
+          if (response.status === 401 || response.status === 403) {
+            onSessionExpired?.();
+            return;
+          }
+
           throw new Error(responseData.message || 'Unable to load dashboard statistics.');
         }
 
@@ -133,7 +139,7 @@ const MainPage = ({ user }) => {
     };
 
     loadDashboardStats();
-  }, []);
+  }, [onSessionExpired]);
 
   return (
     <Box sx={pageBackground}>

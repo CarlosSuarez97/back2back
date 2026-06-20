@@ -71,7 +71,7 @@ const getProfileName = (profile) => {
   return fullName || 'Name unavailable';
 };
 
-const ProfilePage = ({ onProfileDeleted, onProfileUpdated }) => {
+const ProfilePage = ({ onProfileDeleted, onProfileUpdated, onSessionExpired }) => {
   const [profile, setProfile] = useState(null);
   const [isLoadingProfile, setIsLoadingProfile] = useState(true);
   const [profileError, setProfileError] = useState('');
@@ -116,6 +116,7 @@ const ProfilePage = ({ onProfileDeleted, onProfileUpdated }) => {
     const token = window.localStorage.getItem('back2back-token');
 
     if (!token) {
+      onSessionExpired?.();
       setIsLoadingProfile(false);
       setProfileError('Please log in again to load your profile.');
       return;
@@ -133,6 +134,11 @@ const ProfilePage = ({ onProfileDeleted, onProfileUpdated }) => {
       const responseData = await response.json();
 
       if (!response.ok) {
+        if (response.status === 401 || response.status === 403) {
+          onSessionExpired?.();
+          return;
+        }
+
         throw new Error(responseData.message || 'Unable to load your profile.');
       }
 
@@ -153,6 +159,7 @@ const ProfilePage = ({ onProfileDeleted, onProfileUpdated }) => {
     const token = window.localStorage.getItem('back2back-token');
 
     if (!token) {
+      onSessionExpired?.();
       setEditProfileError('Please log in again to update your profile.');
       return false;
     }
@@ -172,6 +179,11 @@ const ProfilePage = ({ onProfileDeleted, onProfileUpdated }) => {
       const responseData = await response.json();
 
       if (!response.ok) {
+        if (response.status === 401 || response.status === 403) {
+          onSessionExpired?.();
+          return false;
+        }
+
         throw new Error(responseData.message || 'Unable to update your profile.');
       }
 
@@ -193,6 +205,7 @@ const ProfilePage = ({ onProfileDeleted, onProfileUpdated }) => {
     const token = window.localStorage.getItem('back2back-token');
 
     if (!token) {
+      onSessionExpired?.();
       setEditProfileError('Please log in again to delete your profile.');
       return false;
     }
@@ -212,6 +225,11 @@ const ProfilePage = ({ onProfileDeleted, onProfileUpdated }) => {
       const responseData = await response.json();
 
       if (!response.ok) {
+        if (response.status === 401 || response.status === 403) {
+          onSessionExpired?.();
+          return false;
+        }
+
         throw new Error(responseData.message || 'Unable to delete your profile.');
       }
 
